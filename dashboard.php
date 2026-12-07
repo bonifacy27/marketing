@@ -1,6 +1,7 @@
 <?php
 require($_SERVER['DOCUMENT_ROOT'] . '/bitrix/header.php');
 use Bitrix\Main\Loader;
+use Bitrix\Tasks\Helper\Filter as TaskFilter;
 use Bitrix\Tasks\Internals\TaskTable;
 $APPLICATION->SetTitle('Дашборд маркетинга');
 if (!$USER->IsAuthorized() || !Loader::includeModule('tasks')) {
@@ -52,9 +53,15 @@ $selectedEmployees = $positiveIds(array_merge($readMultiple('employees'), [$get(
 $selectedDepartments = $positiveIds($readMultiple('departments'));
 $departmentPickerAvailable = Loader::includeModule('intranet');
 $statusNames = [
-    1=>'Новая', 2=>'Ждёт выполнения', 3=>'В работе', 4=>'Ждёт контроля',
+    1=>'Новая', 2=>'Ждёт выполнения', 3=>'Выполняется', 4=>'Ждёт контроля',
     5=>'Завершена', 6=>'Отложена', 7=>'Отклонена',
 ];
+$presets = is_callable([TaskFilter::class, 'getPresets']) ? TaskFilter::getPresets() : [];
+$presetStatuses = $presets['filter_tasks_in_progress']['fields']['STATUS'] ?? [];
+$inProgressStatuses = array_values(array_intersect(array_keys($statusNames), (array)$presetStatuses));
+$inProgressStatuses = $inProgressStatuses ?: [2, 3, 4, 6];
+$inProgressLabel = 'В работе (пресет)';
+$statusOptions = ['in_progress'=>$inProgressLabel] + $statusNames;
 \CJSCore::Init(['ui.entity-selector']);
 $timestamp = static function ($value) use ($zone) {
     if (!$value) { return null; }
@@ -200,9 +207,14 @@ $departmentName = static function ($id) use ($departmentNames) {
 $selectedTags = array_values(array_filter($readMultiple('tags'), static function ($tag) use ($tagOptions) {
     return isset($tagOptions[$tag]);
 }));
-$selectedStatuses = array_values(array_filter(array_map('intval', $readMultiple('statuses')), static function ($status) use ($statusNames) {
-    return isset($statusNames[$status]);
+$selectedStatusOptions = array_values(array_filter($readMultiple('statuses'), static function ($value) use ($statusOptions) {
+    return isset($statusOptions[$value]);
 }));
+$selectedStatuses = [];
+foreach ($selectedStatusOptions as $value) {
+    $selectedStatuses = array_merge($selectedStatuses, $value === 'in_progress' ? $inProgressStatuses : [(int)$value]);
+}
+$selectedStatuses = array_values(array_unique($selectedStatuses));
 $selectedStages = array_values(array_filter(array_map('intval', $readMultiple('stages')), static function ($stage) use ($stageNames) {
     return isset($stageNames[$stage]);
 }));
@@ -254,7 +266,7 @@ $taskTags = static function ($id) use ($tasks, $h) {
 };
 $multiselects = [
     ['tags', 'Теги', $tagOptions, $selectedTags, 'Нет доступных тегов'],
-    ['statuses', 'Статусы', $statusNames, $selectedStatuses, 'Нет доступных статусов'],
+    ['statuses', 'Статусы', $statusOptions, $selectedStatusOptions, 'Нет доступных статусов'],
     ['stages', 'Стадии канбана', $stageNames, $selectedStages, 'Нет доступных стадий'],
 ];
 $appliedFilters = [
@@ -265,7 +277,7 @@ $appliedFilters = [
     'Подразделения' => !$departmentsApplied ? 'Не удалось применить'
         : ($selectedDepartments ? implode(', ', array_map($departmentName, $selectedDepartments)) : 'Все подразделения'),
     'Теги' => $selectedTags ? implode(', ', $selectedTags) : 'Все теги',
-    'Статусы' => $selectedStatuses ? implode(', ', array_map(static function ($id) use ($statusNames) { return $statusNames[$id]; }, $selectedStatuses)) : 'Все статусы',
+    'Статусы' => (in_array('in_progress', $selectedStatusOptions, true) ? $inProgressLabel . ' · ' : '') . ($selectedStatuses ? implode(', ', array_map(static function ($id) use ($statusNames) { return $statusNames[$id]; }, $selectedStatuses)) : 'Все статусы'),
     'Стадии канбана' => $selectedStages ? implode(', ', array_map(static function ($id) use ($stageNames) { return $stageNames[$id]; }, $selectedStages)) : 'Все стадии',
 ];
 $renderTimeline = static function ($timeline, array $labels, $fallback) use ($h, $zone) {
@@ -343,7 +355,9 @@ $renderTimeline = static function ($timeline, array $labels, $fallback) use ($h,
 </div>
 <?php endforeach ?>
 <div class="choice-filters">
-<?php foreach ($multiselects as [$field, $label, $options, $selected, $emptyLabel]): ?>
+<?php foreach ($multiselects as [$field, $label, $options, $selected, $emptyLabel]):
+    $selected = array_map('strval', $selected);
+?>
     <details class="choice-filter" data-field="<?= $field ?>">
         <summary><?= $h($label) ?> <span class="choice-count">· <?= $selected ? count($selected) . ' выбрано' : 'Все' ?></span></summary>
         <div class="choice-menu">
@@ -352,7 +366,7 @@ $renderTimeline = static function ($timeline, array $labels, $fallback) use ($h,
                 <div class="choice-options">
                     <?php foreach ($options as $value => $option): ?>
                     <label class="choice-option">
-                        <input type="checkbox" name="<?= $field ?>[]" value="<?= $h($value) ?>" <?= in_array($field === 'tags' ? (string)$value : $value, $selected, true) ? 'checked' : '' ?>>
+                        <input type="checkbox" name="<?= $field ?>[]" value="<?= $h($value) ?>" <?= in_array((string)$value, $selected, true) ? 'checked' : '' ?>>
                         <span><?= $h($option) ?></span>
                     </label>
                     <?php endforeach ?>
@@ -558,7 +572,7 @@ $departments = $userDepartments[$creator] ?? [];
 <tr><td>Задачи</td><td><?= $current['projectCount'] ?></td><td><?= $previous['projectCount'] ?></td><td><?= $current['projectCount']-$previous['projectCount'] ?></td></tr></tbody></table></div></details>
 <details class="panel">
     <summary>Как считаются показатели</summary>
-    <p>Задачи верхнего уровня объединяют свои подзадачи. В таблице «Задачи» показаны теги задач и подзадач, вошедших в отчёт по каждой строке. В показателе «Задач с подзадачами» в скобках указано число подзадач, вошедших в отчёт по этим задачам. По постановщику учитываются все выбранные сотрудники и сотрудники выбранных подразделений, включая вложенные отделы. Фильтр «Теги» ищет любое из выбранных значений среди собственных тегов задачи или подзадачи. Фильтры «Статус» и «Стадия канбана» используют состояние на конец каждого сравниваемого диапазона. Все заполненные фильтры применяются одновременно.</p>
+    <p>Задачи верхнего уровня объединяют свои подзадачи. В таблице «Задачи» показаны теги задач и подзадач, вошедших в отчёт по каждой строке. В показателе «Задач с подзадачами» в скобках указано число подзадач, вошедших в отчёт по этим задачам. По постановщику учитываются все выбранные сотрудники и сотрудники выбранных подразделений, включая вложенные отделы. Фильтр «Теги» ищет любое из выбранных значений среди собственных тегов задачи или подзадачи. В фильтре «Статусы» пресет «В работе» объединяет несколько статусов из списка задач Битрикса. Фильтры «Статусы» и «Стадии канбана» используют состояние на конец каждого сравниваемого диапазона. Все заполненные фильтры применяются одновременно.</p>
     <p>Воронки показывают календарное время от создания задачи до завершения или конца выбранного диапазона. Для текущего диапазона расчёт ограничен моментом обновления. При повторном открытии показываются все зафиксированные интервалы до итогового завершения. Названия стадий берутся из канбана группы, переходы — из сохранившегося журнала.</p>
     <p>Рабочие дни считаются по пятидневке и праздничным дням РФ от фактического начала задачи (или создания) до завершения или конца диапазона. Трудозатраты — время, записанное сотрудниками в выбранном диапазоне. В разделе «Исполнители» часы относятся к сотруднику, который их записал. В разделах «Инициаторы», «Подразделения» и «Теги» часы относятся к задаче. Задача с несколькими тегами учитывается в строке каждого своего тега. Если инициатор состоит в нескольких подразделениях, задача учитывается в каждом из них. В долю завершённых в срок входят завершённые задачи и подзадачи с указанным дедлайном. Порог для показателя «Без движения» — <?= $staleDays ?> календарных дней с последней активности.</p>
 </details>
