@@ -1,6 +1,7 @@
 <?php
 require($_SERVER['DOCUMENT_ROOT'] . '/bitrix/header.php');
 use Bitrix\Main\Loader;
+use Bitrix\Tasks\Internals\TaskTable;
 $APPLICATION->SetTitle('Дашборд маркетинга');
 if (!$USER->IsAuthorized() || !Loader::includeModule('tasks')) {
     echo '<p>Для просмотра необходимы авторизация и модуль задач.</p>';
@@ -80,10 +81,16 @@ try {
     $fetchTasks = static function (array $filter) use ($administratorId) {
         [$rows] = CTaskItem::fetchListArray($administratorId, ['ID'=>'ASC'], $filter,
             ['MAKE_ACCESS_FILTER'=>true, 'SORTING_GROUP_ID'=>(int)($filter['GROUP_ID'] ?? 0)],
-            ['ID','TITLE','GROUP_ID','PARENT_ID','STATUS','STAGE_ID','RESPONSIBLE_ID','CREATED_BY','CREATED_DATE','CHANGED_DATE','ACTIVITY_DATE','CLOSED_DATE','DEADLINE','DATE_START']);
+            ['ID','TITLE','GROUP_ID','PARENT_ID','STAGE_ID','RESPONSIBLE_ID','CREATED_BY']);
         return $rows;
     };
-    $nativeRows = marketingLoadDashboardTasks($fetchTasks, $groupId);
+    $fetchTaskDetails = static function (array $ids) {
+        return TaskTable::getList([
+            'select' => ['ID','STATUS','CREATED_DATE','CHANGED_DATE','ACTIVITY_DATE','CLOSED_DATE','DEADLINE','DATE_START'],
+            'filter' => ['@ID' => $ids],
+        ])->fetchAll();
+    };
+    $nativeRows = marketingLoadDashboardTasks($fetchTasks, $groupId, $fetchTaskDetails);
 } catch (Throwable $e) {
     AddMessage2Log('Marketing dashboard: native task selection failed', 'tasks');
     echo '<p>Не удалось получить задачи. Обратитесь к администратору.</p>'; require($_SERVER['DOCUMENT_ROOT'].'/bitrix/footer.php'); return;

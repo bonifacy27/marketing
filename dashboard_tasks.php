@@ -1,6 +1,6 @@
 <?php
 /** Fetch group tasks and ancestor metadata; ancestors never expand report scope. */
-function marketingLoadDashboardTasks(callable $fetch, $groupId)
+function marketingLoadDashboardTasks(callable $fetch, $groupId, callable $fetchDetails)
 {
     $tasks = [];
     foreach ($fetch(['GROUP_ID'=>(int)$groupId, 'REAL_STATUS'=>[1,2,3,4,5,6,7], 'ONLY_ROOT_TASKS'=>'N']) as $row) {
@@ -25,7 +25,17 @@ function marketingLoadDashboardTasks(callable $fetch, $groupId)
             }
         }
     }
-    return array_values($tasks);
+    // Load typed dates and the stored status only for IDs selected by the Tasks API.
+    $result = [];
+    foreach (array_chunk(array_keys($tasks), 500) as $ids) {
+        $detailsById = array_column($fetchDetails($ids), null, 'ID');
+        foreach ($ids as $id) {
+            if (isset($detailsById[$id])) {
+                $result[] = array_replace($tasks[$id], $detailsById[$id]);
+            }
+        }
+    }
+    return $result;
 }
 
 /** The Tasks API resolves the tag storage used by the installed Bitrix version. */
