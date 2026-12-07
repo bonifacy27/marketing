@@ -161,7 +161,7 @@ foreach ($tasks as &$task) {
     usort($task['logs'],static function($a,$b){ return ($a['at'] <=> $b['at']) ?: ($a['id'] <=> $b['id']); });
     $task['tags']=array_values(array_unique($task['tags']));
     if ($task['in_group']) {
-        foreach ($task['tags'] as $tag) { $tagOptions[$tag]=true; }
+        foreach ($task['tags'] as $tag) { $tagOptions[$tag]=$tag; }
     }
     foreach (array_merge([$task['responsible'],$task['creator']],$task['accomplices'],array_column($task['elapsed'],'user')) as $id) { if ($id) { $userIds[$id]=true; } }
 }
@@ -206,6 +206,7 @@ $selectedStatuses = array_values(array_filter(array_map('intval', $readMultiple(
 $selectedStages = array_values(array_filter(array_map('intval', $readMultiple('stages')), static function ($stage) use ($stageNames) {
     return isset($stageNames[$stage]);
 }));
+$departmentsApplied = true;
 $creatorIds = $selectedEmployees || $selectedDepartments ? array_fill_keys($selectedEmployees, true) : null;
 if ($selectedDepartments) {
     try {
@@ -218,6 +219,7 @@ if ($selectedDepartments) {
         }
         $creatorIds += $departmentEmployees;
     } catch (Throwable $e) {
+        $departmentsApplied = false;
         $warnings[] = 'Не удалось получить сотрудников выбранных подразделений. В отчёте учтены сотрудники, выбранные вручную.';
         AddMessage2Log('Marketing dashboard: cannot read department employees: ' . $e->getMessage(), 'tasks');
     }
@@ -250,6 +252,22 @@ $taskTags = static function ($id) use ($tasks, $h) {
     $tags = $tasks[$id]['tags'] ?? [];
     return $tags ? $h(implode(', ', $tags)) : '—';
 };
+$multiselects = [
+    ['tags', 'Теги', $tagOptions, $selectedTags, 'Нет доступных тегов'],
+    ['statuses', 'Статусы', $statusNames, $selectedStatuses, 'Нет доступных статусов'],
+    ['stages', 'Стадии канбана', $stageNames, $selectedStages, 'Нет доступных стадий'],
+];
+$appliedFilters = [
+    'Группа' => $groupNames[$groupId],
+    'Период' => $fromDate->format('d.m.Y') . ' — ' . $endDate->format('d.m.Y'),
+    'Инициаторы' => $selectedEmployees ? implode(', ', array_map($name, $selectedEmployees))
+        : ($selectedDepartments ? 'Без ручного выбора' : 'Все сотрудники'),
+    'Подразделения' => !$departmentsApplied ? 'Не удалось применить'
+        : ($selectedDepartments ? implode(', ', array_map($departmentName, $selectedDepartments)) : 'Все подразделения'),
+    'Теги' => $selectedTags ? implode(', ', $selectedTags) : 'Все теги',
+    'Статусы' => $selectedStatuses ? implode(', ', array_map(static function ($id) use ($statusNames) { return $statusNames[$id]; }, $selectedStatuses)) : 'Все статусы',
+    'Стадии канбана' => $selectedStages ? implode(', ', array_map(static function ($id) use ($stageNames) { return $stageNames[$id]; }, $selectedStages)) : 'Все стадии',
+];
 $renderTimeline = static function ($timeline, array $labels, $fallback) use ($h, $zone) {
     if ($timeline === null) {
         echo '<span class="muted">Нет данных о переходах</span>';
@@ -277,7 +295,27 @@ $renderTimeline = static function ($timeline, array $labels, $fallback) use ($h,
 ?>
 <style>
 .md{font:14px/1.5 Arial,sans-serif;color:#172a45;max-width:1600px;margin:auto}.md *{box-sizing:border-box}.md h1{font-size:27px;margin:0}.md h2{font-size:19px;margin:0 0 16px}.md .muted{color:#65748b}.md .panel{background:#fff;border:1px solid #dfe6ee;border-radius:12px;padding:22px;margin:18px 0}.md .filters{display:flex;flex-wrap:wrap;gap:14px;align-items:end}.md label{display:flex;flex-direction:column;gap:5px}.md input,.md select,.md button{padding:9px;border:1px solid #bcc9d8;border-radius:6px;font:inherit;max-width:250px}.md button{background:#1565cf;color:white;cursor:pointer}.md .cards{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}.md .card{background:#f4f8ff;border:1px solid #dde8fa;border-radius:10px;padding:18px}.md .value{font-size:29px;font-weight:bold}.md summary{cursor:pointer;font-size:19px;font-weight:bold}.md details[open]>summary{margin-bottom:16px}.md summary:focus-visible{outline:2px solid #1565cf;outline-offset:5px}.md .scroll{overflow:auto}.md table{width:100%;border-collapse:collapse;white-space:nowrap}.md th,.md td{padding:11px 13px;border-bottom:1px solid #e7edf3;text-align:left}.md th{background:#f4f7fa}.md td.wrap{white-space:normal;min-width:220px}.md a{color:#1565cf}.md .funnel{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}.md progress{width:100%;height:14px;accent-color:#1565cf}.md .notice{background:#fff6dc;padding:12px;border-radius:8px;margin:10px 0}@media(max-width:800px){.md .cards,.md .funnel{grid-template-columns:repeat(2,1fr)}.md .panel{padding:14px}}
-.md .group-filter{flex-basis:100%;align-items:flex-start}.md .timeline summary{font-size:14px}.md .timeline ol{padding-left:20px;margin:0}.md .timeline li+li{margin-top:8px}.md .employee-picker button{max-width:250px}.md select[multiple]{min-width:165px}
+.md .group-filter{flex-basis:100%;align-items:flex-start}.md .timeline summary{font-size:14px}.md .timeline ol{padding-left:20px;margin:0}.md .timeline li+li{margin-top:8px}.md .employee-picker button{max-width:250px}
+.md .choice-filters{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;flex-basis:100%}
+.md .choice-filter{position:relative;min-width:0}
+.md .choice-filter>summary{font-size:14px;font-weight:normal;border:1px solid #bcc9d8;border-radius:6px;padding:8px 10px;overflow-wrap:anywhere}
+.md .choice-filter[open]>summary{margin-bottom:0;border-color:#1565cf}
+.md .choice-count{color:#516682}
+.md .choice-menu{position:absolute;z-index:5;top:100%;left:0;right:0;background:#fff;border:1px solid #bcc9d8;border-radius:8px;box-shadow:0 6px 18px #172a4526;margin-top:5px;padding:10px}
+.md .choice-menu input[type=search]{width:100%;max-width:none;margin-bottom:8px}
+.md .choice-options{max-height:230px;overflow:auto}
+.md .choice-option[hidden]{display:none}
+.md .choice-option{display:flex;flex-direction:row;align-items:flex-start;gap:8px;padding:5px;overflow-wrap:anywhere;cursor:pointer}
+.md .choice-option input{flex:none;accent-color:#1565cf}
+.md .choice-option:hover{background:#f4f8ff}
+.md .choice-empty{margin:4px 0}
+.md .applied-filters h2{margin-bottom:10px}
+.md .applied-filters dl{display:flex;flex-wrap:wrap;gap:8px;margin:0}
+.md .applied-filters dl>div{display:flex;flex-wrap:wrap;gap:0 6px;background:#f4f8ff;border-radius:6px;padding:5px 9px;min-width:0;overflow-wrap:anywhere}
+.md .applied-filters dt{font-weight:bold}
+.md .applied-filters dd{margin:0;min-width:0}
+@media(max-width:620px){.md .choice-filters{grid-template-columns:1fr}}
+
 </style>
 <div class="md">
 <h1>Маркетинг · задачи и подзадачи</h1><p class="muted"><?= $h($today->format('d.m.Y H:i')) ?> МСК · Все задачи группы · выборка от лица администратора</p>
@@ -304,30 +342,39 @@ $renderTimeline = static function ($timeline, array $labels, $fallback) use ($h,
     <button type="button" class="picker-clear" aria-label="<?= $h('Очистить выбор: ' . $label) ?>" <?= $selected ? '' : 'hidden' ?>>×</button>
 </div>
 <?php endforeach ?>
-<label>Теги
-    <select name="tags[]" multiple size="4">
-    <?php foreach ($tagOptions as $tag => $unused): ?>
-        <option value="<?= $h($tag) ?>" <?= in_array((string)$tag, $selectedTags, true) ? 'selected' : '' ?>><?= $h($tag) ?></option>
-    <?php endforeach ?>
-    </select>
-</label>
-<label>Статус
-    <select name="statuses[]" multiple size="4">
-    <?php foreach ($statusNames as $id => $label): ?>
-        <option value="<?= $id ?>" <?= in_array($id, $selectedStatuses, true) ? 'selected' : '' ?>><?= $h($label) ?></option>
-    <?php endforeach ?>
-    </select>
-</label>
-<label>Стадия канбана
-    <select name="stages[]" multiple size="4" <?= $stageNames ? '' : 'disabled' ?>>
-    <?php foreach ($stageNames as $id => $label): ?>
-        <option value="<?= $id ?>" <?= in_array($id, $selectedStages, true) ? 'selected' : '' ?>><?= $h($label) ?></option>
-    <?php endforeach ?>
-    <?php if (!$stageNames): ?><option>Стадии недоступны</option><?php endif ?>
-    </select>
-</label>
+<div class="choice-filters">
+<?php foreach ($multiselects as [$field, $label, $options, $selected, $emptyLabel]): ?>
+    <details class="choice-filter" data-field="<?= $field ?>">
+        <summary><?= $h($label) ?> <span class="choice-count">· <?= $selected ? count($selected) . ' выбрано' : 'Все' ?></span></summary>
+        <div class="choice-menu">
+            <?php if ($options): ?>
+                <input type="search" aria-label="<?= $h('Поиск по списку «' . $label . '»') ?>" placeholder="Поиск" autocomplete="off" hidden>
+                <div class="choice-options">
+                    <?php foreach ($options as $value => $option): ?>
+                    <label class="choice-option">
+                        <input type="checkbox" name="<?= $field ?>[]" value="<?= $h($value) ?>" <?= in_array($field === 'tags' ? (string)$value : $value, $selected, true) ? 'checked' : '' ?>>
+                        <span><?= $h($option) ?></span>
+                    </label>
+                    <?php endforeach ?>
+                </div>
+                <p class="choice-empty muted" aria-live="polite" hidden>Ничего не найдено</p>
+            <?php else: ?>
+                <p class="choice-empty muted"><?= $h($emptyLabel) ?></p>
+            <?php endif ?>
+        </div>
+    </details>
+<?php endforeach ?>
+</div>
 <button type="submit">Применить</button><a href="?group=<?= $groupId ?>">Сбросить</a>
 </form>
+<section class="panel applied-filters" aria-labelledby="md-applied-filters">
+    <h2 id="md-applied-filters">Применённые фильтры</h2>
+    <dl>
+        <?php foreach ($appliedFilters as $label => $value): ?>
+        <div><dt><?= $h($label) ?></dt><dd><?= $h($value) ?></dd></div>
+        <?php endforeach ?>
+    </dl>
+</section>
 <script>
 BX.ready(function () {
     const groupSelect = document.getElementById('md-group');
@@ -335,9 +382,51 @@ BX.ready(function () {
         const form = groupSelect.form;
         if (!form.reportValidity()) { return; }
 
-        form.elements.namedItem('tags[]').selectedIndex = -1;
-        form.elements.namedItem('stages[]').selectedIndex = -1;
+        form.querySelectorAll('.choice-filter[data-field="tags"] :checked, .choice-filter[data-field="stages"] :checked')
+            .forEach(function (input) { input.checked = false; });
         form.requestSubmit();
+    });
+
+    const choiceFilters = groupSelect.form.querySelectorAll('.choice-filter');
+    choiceFilters.forEach(function (picker) {
+        const search = picker.querySelector('input[type="search"]');
+        const summary = picker.querySelector('summary');
+
+        picker.addEventListener('toggle', function () {
+            if (!picker.open) { return; }
+            choiceFilters.forEach(function (other) { if (other !== picker) { other.open = false; } });
+        });
+        picker.addEventListener('keydown', function (event) {
+            if (event.key === 'Escape' && picker.open) {
+                event.preventDefault();
+                picker.open = false;
+                summary.focus();
+            }
+        });
+        if (!search) { return; }
+        search.hidden = false;
+        search.addEventListener('keydown', function (event) {
+            if (event.key === 'Enter') { event.preventDefault(); }
+        });
+        const options = Array.from(picker.querySelectorAll('.choice-option'));
+        const empty = picker.querySelector('.choice-empty');
+        search.addEventListener('input', function () {
+            const query = search.value.trim().toLocaleLowerCase('ru');
+            options.forEach(function (option) {
+                option.hidden = !option.textContent.toLocaleLowerCase('ru').includes(query);
+            });
+            empty.hidden = options.some(function (option) { return !option.hidden; });
+        });
+        picker.addEventListener('change', function (event) {
+            if (event.target.type !== 'checkbox') { return; }
+            const count = picker.querySelectorAll('input:checked').length;
+            picker.querySelector('.choice-count').textContent = count ? '· ' + count + ' выбрано' : '· Все';
+        });
+    });
+    document.addEventListener('click', function (event) {
+        choiceFilters.forEach(function (picker) {
+            if (picker.open && !picker.contains(event.target)) { picker.open = false; }
+        });
     });
 
     document.querySelectorAll('.md .employee-picker').forEach(function (picker) {
@@ -403,16 +492,6 @@ BX.ready(function () {
 <?php if (!$available['history']): ?><div class="notice">История изменений недоступна: возвраты и исторические статусы не рассчитываются достоверно. Сравнение числа задач и часов доступно; исторические воронки и состояние задач недоступны.</div><?php endif ?>
 <?php if (!$available['elapsed']): ?><div class="notice">Учёт времени недоступен. Трудозатраты не заменяются длительностью задачи.</div><?php endif ?>
 <?php if (!$tasks): ?><div class="notice">В группе нет задач.</div><?php endif ?>
-<?php if ($selectedEmployees || $selectedDepartments): ?>
-<div class="panel" aria-label="Применённый отбор по инициаторам">
-    <?php if ($selectedEmployees): ?>
-    <div><strong>Выбранные инициаторы</strong> · <?= $h(implode(', ', array_map($name, $selectedEmployees))) ?></div>
-    <?php endif ?>
-    <?php if ($selectedDepartments): ?>
-    <div><strong>Выбранные подразделения</strong> · <?= $h(implode(', ', array_map($departmentName, $selectedDepartments))) ?></div>
-    <?php endif ?>
-</div>
-<?php endif ?>
 <div class="cards"><?php foreach(['Задачи'=>$current['projectCount'],'Задач с подзадачами'=>$formatSubtasks($current),'Активные задачи'=>$available['history']?$current['active']:null,'Завершённые задачи'=>$available['history']?$current['done']:null,'Выполнено в срок, %'=>$current['percent'],'Возвраты'=>$available['history']?$current['returns']:null,'Без движения > '.$staleDays.' дней'=>count($current['stale']),'Трудозатраты, ч'=>$available['elapsed']?$current['hours']:null] as $label=>$value): ?><div class="card"><div class="muted"><?= $h($label) ?></div><div class="value"><?= is_string($value) ? $h($value) : $fmt($value) ?></div></div><?php endforeach ?></div>
 <section class="panel"><h2>Распределение задач и подзадач на конец периода</h2><div class="funnel"><?php foreach(['new'=>'Новая / отложена','work'=>'В работе','review'=>'Согласование','done'=>'Завершена'] as $key=>$label): ?><div><?= $label ?><div class="value"><?= $available['history']?$current['funnel'][$key]:'—' ?></div><progress max="<?= max(1,$current['tasks']) ?>" value="<?= $available['history']?$current['funnel'][$key]:0 ?>"></progress></div><?php endforeach ?></div></section>
 <?php foreach ([
@@ -461,7 +540,7 @@ $departments = $userDepartments[$creator] ?? [];
         <div class="muted"><?= $h(implode(', ', array_map($departmentName, $departments))) ?></div>
     <?php endif ?>
 </td>
-<td class="wrap"><?= $link($project['id'],$project['title']) ?><?php if ($creatorIds !== null && $project['id'] !== null && !isset($creatorIds[$tasks[$project['id']]['creator']])): ?><div class="muted">Родительская задача подзадач из выборки</div><?php endif ?></td><td class="wrap"><?= $taskTags($project['id']) ?></td><td class="wrap"><?= $project['responsible']?$h($name($project['responsible'])):'Недоступен' ?><div class="muted"><?php $members=array_diff(array_keys($project['members']),[$project['responsible']]); echo $h(implode(', ',array_map($name,$members))); ?></div></td><td><?= !$available['history']?'Нет данных':($project['state']===null?'Недоступно':($project['state']==='done'?'Завершён':'Активен')) ?></td><td><?= $fmt($project['days']) ?></td><td><?= $project['tasks'] ?></td><td><?= $fmt($available['history']?$project['returns']:null) ?></td><td><?= $fmt($available['elapsed']?$project['hours']:null) ?><?php if ($available['elapsed']): foreach ($project['employeeHours'] as $worker=>$hours): ?><div class="muted"><?= $h($name($worker)) ?>: <?= $fmt($hours) ?> ч</div><?php endforeach; endif ?></td>
+<td class="wrap"><?= $link($project['id'],$project['title']) ?><?php if ($creatorIds !== null && $project['id'] !== null && !isset($creatorIds[$tasks[$project['id']]['creator']])): ?><div class="muted">Родительская задача подзадач из выборки</div><?php endif ?></td><td class="wrap"><?= $project['tags'] ? $h(implode(', ', array_keys($project['tags']))) : '—' ?></td><td class="wrap"><?= $project['responsible']?$h($name($project['responsible'])):'Недоступен' ?><div class="muted"><?php $members=array_diff(array_keys($project['members']),[$project['responsible']]); echo $h(implode(', ',array_map($name,$members))); ?></div></td><td><?= !$available['history']?'Нет данных':($project['state']===null?'Недоступно':($project['state']==='done'?'Завершён':'Активен')) ?></td><td><?= $fmt($project['days']) ?></td><td><?= $project['tasks'] ?></td><td><?= $fmt($available['history']?$project['returns']:null) ?></td><td><?= $fmt($available['elapsed']?$project['hours']:null) ?><?php if ($available['elapsed']): foreach ($project['employeeHours'] as $worker=>$hours): ?><div class="muted"><?= $h($name($worker)) ?>: <?= $fmt($hours) ?> ч</div><?php endforeach; endif ?></td>
 <td><?php $renderTimeline($available['history'] && $root ? marketingTaskTimeline($root, 'STATUS', $cutoff) : null, $statusNames, 'Статус'); ?></td>
 <td><?php $renderTimeline($available['history'] && $stageNames && !empty($root['in_group']) ? marketingTaskTimeline($root, 'STAGE_ID', $cutoff, $defaultStage) : null, $stageNames, 'Стадия'); ?></td>
 </tr><?php endforeach ?></tbody></table></div></details>
@@ -479,7 +558,7 @@ $departments = $userDepartments[$creator] ?? [];
 <tr><td>Задачи</td><td><?= $current['projectCount'] ?></td><td><?= $previous['projectCount'] ?></td><td><?= $current['projectCount']-$previous['projectCount'] ?></td></tr></tbody></table></div></details>
 <details class="panel">
     <summary>Как считаются показатели</summary>
-    <p>Задачи верхнего уровня объединяют свои подзадачи. В показателе «Задач с подзадачами» в скобках указано число подзадач, вошедших в отчёт по этим задачам. По постановщику учитываются все выбранные сотрудники и сотрудники выбранных подразделений, включая вложенные отделы. Фильтр «Теги» ищет любое из выбранных значений среди собственных тегов задачи или подзадачи. Фильтры «Статус» и «Стадия канбана» используют состояние на конец каждого сравниваемого диапазона. Все заполненные фильтры применяются одновременно.</p>
+    <p>Задачи верхнего уровня объединяют свои подзадачи. В таблице «Задачи» показаны теги задач и подзадач, вошедших в отчёт по каждой строке. В показателе «Задач с подзадачами» в скобках указано число подзадач, вошедших в отчёт по этим задачам. По постановщику учитываются все выбранные сотрудники и сотрудники выбранных подразделений, включая вложенные отделы. Фильтр «Теги» ищет любое из выбранных значений среди собственных тегов задачи или подзадачи. Фильтры «Статус» и «Стадия канбана» используют состояние на конец каждого сравниваемого диапазона. Все заполненные фильтры применяются одновременно.</p>
     <p>Воронки показывают календарное время от создания задачи до завершения или конца выбранного диапазона. Для текущего диапазона расчёт ограничен моментом обновления. При повторном открытии показываются все зафиксированные интервалы до итогового завершения. Названия стадий берутся из канбана группы, переходы — из сохранившегося журнала.</p>
     <p>Рабочие дни считаются по пятидневке и праздничным дням РФ от фактического начала задачи (или создания) до завершения или конца диапазона. Трудозатраты — время, записанное сотрудниками в выбранном диапазоне. В разделе «Исполнители» часы относятся к сотруднику, который их записал. В разделах «Инициаторы», «Подразделения» и «Теги» часы относятся к задаче. Задача с несколькими тегами учитывается в строке каждого своего тега. Если инициатор состоит в нескольких подразделениях, задача учитывается в каждом из них. В долю завершённых в срок входят завершённые задачи и подзадачи с указанным дедлайном. Порог для показателя «Без движения» — <?= $staleDays ?> календарных дней с последней активности.</p>
 </details>
