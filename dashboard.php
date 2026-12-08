@@ -26,18 +26,32 @@ foreach ($groupIds as $id) {
     $groupNames[$id] = $group['NAME'] ?? ('Группа #'.$id);
 }
 $parseDate = static function ($value) use ($zone) {
+    if (!preg_match('/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/D', $value)) { return null; }
     $date = DateTimeImmutable::createFromFormat('!Y-m-d', $value, $zone);
     return $date && $date->format('Y-m-d') === $value ? $date : null;
 };
+$validRange = static function ($from, $end) {
+    return $from && $end && $end >= $from && $end->diff($from)->days <= 3660;
+};
 $fromDate = $parseDate($get('from', $today->modify('first day of this month')->format('Y-m-d')));
 $endDate = $parseDate($get('to', $today->modify('last day of this month')->format('Y-m-d')));
-if (!$fromDate || !$endDate || $endDate < $fromDate || $endDate->diff($fromDate)->days > 3660) {
+if (!$validRange($fromDate, $endDate)) {
     echo '<p>Укажите корректный диапазон дат (не более 10 лет).</p>';
     require($_SERVER['DOCUMENT_ROOT'].'/bitrix/footer.php');
     return;
 }
 $toDate = $endDate->modify('+1 day');
-$previousFrom = $fromDate->modify('-' . $toDate->diff($fromDate)->days . ' days');
+$requestedComparisonFrom = $get('compare_from');
+$requestedComparisonEnd = $get('compare_to');
+$hasComparisonDates = array_key_exists('compare_from', $_GET) || array_key_exists('compare_to', $_GET);
+$customComparisonFrom = $parseDate($requestedComparisonFrom);
+$customComparisonEnd = $parseDate($requestedComparisonEnd);
+$customComparison = $hasComparisonDates && $validRange($customComparisonFrom, $customComparisonEnd);
+$comparisonFrom = $customComparison ? $customComparisonFrom
+    : $fromDate->modify('-' . $toDate->diff($fromDate)->days . ' days');
+$comparisonEnd = $customComparison ? $customComparisonEnd : $fromDate->modify('-1 day');
+$comparisonTo = $comparisonEnd->modify('+1 day');
+$showComparison = $hasComparisonDates || $get('comparison') === '1';
 $staleDays = 7;
 $readMultiple = static function ($key) {
     $values = $_GET[$key] ?? [];
@@ -243,7 +257,7 @@ foreach ($reportTasks as &$task) {
 }
 unset($task);
 $current = marketingReport($reportTasks,$fromDate->getTimestamp(),$toDate->getTimestamp(),$now,$staleDays,$config,$stageMap,$available,$selectedStatuses,$selectedStages,$defaultStage,$creatorIds,$userDepartments);
-$previous = marketingReport($reportTasks,$previousFrom->getTimestamp(),$fromDate->getTimestamp(),$now,$staleDays,$config,$stageMap,$available,$selectedStatuses,$selectedStages,$defaultStage,$creatorIds);
+$comparison = marketingReport($reportTasks,$comparisonFrom->getTimestamp(),$comparisonTo->getTimestamp(),$now,$staleDays,$config,$stageMap,$available,$selectedStatuses,$selectedStages,$defaultStage,$creatorIds);
 uasort($current['projects'], static function ($a, $b) {
     return strcmp($a['title'], $b['title']);
 });
@@ -268,6 +282,17 @@ $multiselects = [
     ['tags', 'Теги', $tagOptions, $selectedTags, 'Нет доступных тегов'],
     ['statuses', 'Статусы', $statusOptions, $selectedStatusOptions, 'Нет доступных статусов'],
     ['stages', 'Стадии канбана', $stageNames, $selectedStages, 'Нет доступных стадий'],
+];
+$comparisonFilters = [
+    'group' => $groupId,
+    'from' => $fromDate->format('Y-m-d'),
+    'to' => $endDate->format('Y-m-d'),
+    'employees' => $selectedEmployees,
+    'departments' => $selectedDepartments,
+    'tags' => $selectedTags,
+    'statuses' => $selectedStatusOptions,
+    'stages' => $selectedStages,
+    'comparison' => '1',
 ];
 $appliedFilters = [
     'Группа' => $groupNames[$groupId],
@@ -332,6 +357,10 @@ $renderTimeline = static function ($timeline, array $labels, $fallback) use ($h,
 <div class="md">
 <h1>Маркетинг · задачи и подзадачи</h1><p class="muted"><?= $h($today->format('d.m.Y H:i')) ?> МСК · Все задачи группы · выборка от лица администратора</p>
 <form class="panel filters" method="get">
+<?php if ($customComparison): ?>
+    <input type="hidden" name="compare_from" value="<?= $h($comparisonFrom->format('Y-m-d')) ?>">
+    <input type="hidden" name="compare_to" value="<?= $h($comparisonEnd->format('Y-m-d')) ?>">
+<?php endif ?>
 <label class="group-filter">Группа
     <select name="group" id="md-group">
     <?php foreach ($groupNames as $id=>$label): ?>
@@ -560,16 +589,43 @@ $departments = $userDepartments[$creator] ?? [];
 </tr><?php endforeach ?></tbody></table></div></details>
 <details class="panel md-list"><summary>Задачи и подзадачи без движения</summary><div class="scroll"><table><thead><tr><th>Задача</th><th scope="col">Теги</th><th>Ответственный</th><th>Дней без движения</th></tr></thead><tbody><?php foreach($current['stale'] as $id=>$item): ?><tr><td class="wrap"><?= $link($id,$item['title']) ?></td><td class="wrap"><?= $taskTags($id) ?></td><td><?= $h($name($tasks[$id]['responsible'])) ?></td><td><?= $item['days'] ?></td></tr><?php endforeach ?><?php if (!$current['stale']): ?><tr><td colspan="4">Нет задач по выбранным условиям</td></tr><?php endif ?></tbody></table></div></details>
 <details class="panel md-list"><summary>Возвраты по задачам и подзадачам</summary><div class="scroll"><table><thead><tr><th>Задача</th><th scope="col">Теги</th><th>Ответственный</th><th>Возвраты за период</th></tr></thead><tbody><?php foreach($current['taskReturns'] as $id=>$count): ?><tr><td class="wrap"><?= $link($id,$tasks[$id]['title']) ?></td><td class="wrap"><?= $taskTags($id) ?></td><td><?= $h($name($tasks[$id]['responsible'])) ?></td><td><?= $available['history']?$count:'—' ?></td></tr><?php endforeach ?></tbody></table></div></details>
-<details class="panel md-list"><summary>Сравнение периодов</summary><p class="muted">Текущий: <?= $h($fromDate->format('d.m.Y').' — '.$toDate->modify('-1 day')->format('d.m.Y')) ?>; предыдущий: <?= $h($previousFrom->format('d.m.Y').' — '.$fromDate->modify('-1 day')->format('d.m.Y')) ?>. Текущий период рассчитан по момент обновления.</p><div class="scroll"><table><thead><tr><th>Показатель</th><th>Текущий</th><th>Предыдущий</th><th>Изменение</th></tr></thead><tbody><?php foreach(['active'=>'Активные задачи','done'=>'Завершённые задачи','closed'=>'Завершено задач и подзадач за период','percent'=>'В срок, %','returns'=>'Возвраты','hours'=>'Трудозатраты, ч'] as $key=>$label): $a=$current[$key]; $b=$previous[$key]; if ((!$available['history'] && in_array($key,['active','done','returns'],true)) || (!$available['elapsed'] && $key==='hours')) { $a=$b=null; } ?><tr><td><?= $label ?></td><td><?= $fmt($a) ?></td><td><?= $fmt($b) ?></td><td><?= $a===null||$b===null?'—':(($a-$b>0?'+':'').$fmt($a-$b).($key==='percent'?' п.п.':'')) ?></td></tr><?php endforeach ?><tr>
+<details class="panel md-list" id="md-comparison" <?= $showComparison ? 'open' : '' ?>>
+<summary>Сравнение периодов</summary>
+<form class="filters" method="get" action="#md-comparison">
+    <?php foreach ($comparisonFilters as $field => $value): ?>
+        <?php if (is_array($value)): ?>
+            <?php foreach ($value as $item): ?>
+                <input type="hidden" name="<?= $field ?>[]" value="<?= $h($item) ?>">
+            <?php endforeach ?>
+        <?php else: ?>
+            <input type="hidden" name="<?= $field ?>" value="<?= $h($value) ?>">
+        <?php endif ?>
+    <?php endforeach ?>
+    <label>Период сравнения с
+        <input type="date" name="compare_from" required value="<?= $h($hasComparisonDates && !$customComparisonFrom ? '' : ($customComparisonFrom ?? $comparisonFrom)->format('Y-m-d')) ?>">
+    </label>
+    <label>По
+        <input type="date" name="compare_to" required value="<?= $h($hasComparisonDates && !$customComparisonEnd ? '' : ($customComparisonEnd ?? $comparisonEnd)->format('Y-m-d')) ?>">
+    </label>
+    <button type="submit">Сравнить</button>
+    <?php if ($hasComparisonDates): ?>
+        <a href="?<?= $h(http_build_query($comparisonFilters)) ?>#md-comparison">Вернуть предыдущий период</a>
+    <?php endif ?>
+</form>
+<?php if ($hasComparisonDates && !$customComparison): ?>
+    <p class="notice" role="alert">Укажите обе даты в правильном порядке. Диапазон должен быть не более 10 лет. Пока показан предыдущий период.</p>
+<?php endif ?>
+<p class="muted">Текущий период · <?= $h($appliedFilters['Период']) ?>. Период сравнения · <?= $h($comparisonFrom->format('d.m.Y') . ' — ' . $comparisonEnd->format('d.m.Y')) ?>.<?php if ($endDate > $today || $comparisonEnd > $today): ?> Данные за будущие даты не учитываются.<?php endif ?></p>
+<div class="scroll"><table><thead><tr><th>Показатель</th><th>Текущий</th><th>Период сравнения</th><th>Изменение</th></tr></thead><tbody><?php foreach(['active'=>'Активные задачи','done'=>'Завершённые задачи','closed'=>'Завершено задач и подзадач за период','percent'=>'В срок, %','returns'=>'Возвраты','hours'=>'Трудозатраты, ч'] as $key=>$label): $a=$current[$key]; $b=$comparison[$key]; if ((!$available['history'] && in_array($key,['active','done','returns'],true)) || (!$available['elapsed'] && $key==='hours')) { $a=$b=null; } ?><tr><td><?= $label ?></td><td><?= $fmt($a) ?></td><td><?= $fmt($b) ?></td><td><?= $a===null||$b===null?'—':(($a-$b>0?'+':'').$fmt($a-$b).($key==='percent'?' п.п.':'')) ?></td></tr><?php endforeach ?><tr>
     <td>Задач с подзадачами</td>
     <td><?= $h($formatSubtasks($current)) ?></td>
-    <td><?= $h($formatSubtasks($previous)) ?></td>
+    <td><?= $h($formatSubtasks($comparison)) ?></td>
     <td><?= $h($formatSubtasks([
-        'rootsWithSubtasks'=>$current['rootsWithSubtasks']-$previous['rootsWithSubtasks'],
-        'subtasksInCountedRoots'=>$current['subtasksInCountedRoots']-$previous['subtasksInCountedRoots'],
+        'rootsWithSubtasks'=>$current['rootsWithSubtasks']-$comparison['rootsWithSubtasks'],
+        'subtasksInCountedRoots'=>$current['subtasksInCountedRoots']-$comparison['subtasksInCountedRoots'],
     ])) ?></td>
 </tr>
-<tr><td>Задачи</td><td><?= $current['projectCount'] ?></td><td><?= $previous['projectCount'] ?></td><td><?= $current['projectCount']-$previous['projectCount'] ?></td></tr></tbody></table></div></details>
+<tr><td>Задачи</td><td><?= $current['projectCount'] ?></td><td><?= $comparison['projectCount'] ?></td><td><?= $current['projectCount']-$comparison['projectCount'] ?></td></tr></tbody></table></div></details>
 <details class="panel">
     <summary>Как считаются показатели</summary>
     <p>Задачи верхнего уровня объединяют свои подзадачи. В таблице «Задачи» показаны теги задач и подзадач, вошедших в отчёт по каждой строке. В показателе «Задач с подзадачами» в скобках указано число подзадач, вошедших в отчёт по этим задачам. По постановщику учитываются все выбранные сотрудники и сотрудники выбранных подразделений, включая вложенные отделы. Фильтр «Теги» ищет любое из выбранных значений среди собственных тегов задачи или подзадачи. В фильтре «Статусы» пресет «В работе» объединяет несколько статусов из списка задач Битрикса. Фильтры «Статусы» и «Стадии канбана» используют состояние на конец каждого сравниваемого диапазона. Все заполненные фильтры применяются одновременно.</p>
