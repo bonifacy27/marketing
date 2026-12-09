@@ -112,20 +112,44 @@ function marketingTaskTimeline(array $task, $field, $cutoff, $defaultStage = nul
     return ['segments'=>$segments, 'seconds'=>$end - $task['created'], 'completed'=>$completion !== null];
 }
 
+function marketingTaskInScope(array $task, $cutoff, array $statuses, array $stages, $defaultStage, ?array $creatorIds)
+{
+    if (isset($task['included']) && !$task['included']) { return false; }
+    if ($creatorIds !== null && !isset($creatorIds[$task['creator'] ?? 0])) { return false; }
+    if (!$task['created'] || $task['created'] >= $cutoff) { return false; }
+    if ($statuses && !in_array(marketingStatusAt($task, $cutoff), $statuses, true)) { return false; }
+    if (!$stages) { return true; }
+    $stage = marketingFieldAt($task, 'STAGE_ID', $cutoff) ?: $defaultStage;
+    return in_array($stage, $stages, true);
+}
+
+function marketingMonthlyActivity(array $tasks, DateTimeImmutable $from, DateTimeImmutable $to, $now, array $statuses, array $stages, $defaultStage, ?array $creatorIds, $historyAvailable)
+{
+    $cutoff = min($to->getTimestamp(), $now + 1);
+    $months = [];
+    for ($month = $from->modify('first day of this month'); $month->getTimestamp() < $cutoff; $month = $next) {
+        $next = $month->modify('first day of next month');
+        $start = max($month->getTimestamp(), $from->getTimestamp());
+        $end = min($next->getTimestamp(), $cutoff);
+        $row = ['created'=>0, 'closed'=>0, 'waiting'=>$historyAvailable ? 0 : null];
+        foreach ($tasks as $task) {
+            if (!marketingTaskInScope($task, $end, $statuses, $stages, $defaultStage, $creatorIds)) { continue; }
+            if ($task['created'] >= $start) { ++$row['created']; }
+            if ($task['closed'] && $task['closed'] >= $start && $task['closed'] < $end) { ++$row['closed']; }
+            if ($historyAvailable && marketingStatusAt($task, $end) === 2) { ++$row['waiting']; }
+        }
+        $months[$month->format('m.Y')] = $row;
+    }
+    return $months;
+}
+
 function marketingReport(array $tasks, $from, $to, $now, $staleDays, array $calendar, array $stageMap, array $availability, array $statuses = [], array $stages = [], $defaultStage = null, ?array $creatorIds = null, array $userDepartments = [])
 {
     $cutoff = min($to, $now + 1);
     $returnTimes = [];
-    $report = ['tasks'=>0, 'subtasks'=>0, 'rootsWithSubtasks'=>0, 'subtasksInCountedRoots'=>0, 'taskReturns'=>[], 'projects'=>[], 'employees'=>[], 'initiators'=>[], 'departments'=>[], 'tags'=>[], 'funnel'=>array_fill_keys(['new','work','review','done'],0), 'closed'=>0, 'withDeadline'=>0, 'onTime'=>0, 'returns'=>0, 'stale'=>[], 'hours'=>0, 'active'=>0, 'done'=>0, 'projectCount'=>0];
+    $report = ['tasks'=>0, 'subtasks'=>0, 'rootsWithSubtasks'=>0, 'subtasksInCountedRoots'=>0, 'taskReturns'=>[], 'deadlineTasks'=>[], 'taskHours'=>[], 'projects'=>[], 'employees'=>[], 'initiators'=>[], 'departments'=>[], 'tags'=>[], 'funnel'=>array_fill_keys(['new','work','review','done'],0), 'closed'=>0, 'withDeadline'=>0, 'onTime'=>0, 'returns'=>0, 'stale'=>[], 'hours'=>0, 'active'=>0, 'done'=>0, 'projectCount'=>0];
     foreach ($tasks as $id => $task) {
-        if (isset($task['included']) && !$task['included']) { continue; }
-        if ($creatorIds !== null && !isset($creatorIds[$task['creator'] ?? 0])) { continue; }
-        if (!$task['created'] || $task['created'] >= $cutoff) { continue; }
-        if ($statuses && !in_array(marketingStatusAt($task, $cutoff), $statuses, true)) { continue; }
-        if ($stages) {
-            $stage = marketingFieldAt($task, 'STAGE_ID', $cutoff) ?: $defaultStage;
-            if (!in_array($stage, $stages, true)) { continue; }
-        }
+        if (!marketingTaskInScope($task, $cutoff, $statuses, $stages, $defaultStage, $creatorIds)) { continue; }
         $state = marketingSnapshot($task, $cutoff, $stageMap);
         if ($state === 'done' && $task['closed'] && $task['closed'] < $from) { continue; }
         $projectId = marketingProjectId($id, $tasks);
@@ -150,7 +174,12 @@ function marketingReport(array $tasks, $from, $to, $now, $staleDays, array $cale
         $closedInPeriod = $task['closed'] && $task['closed'] >= $from && $task['closed'] < $cutoff && $state === 'done';
         if ($closedInPeriod) {
             ++$report['closed']; ++$report['employees'][$user]['done'];
-            if ($task['deadline']) { ++$report['withDeadline']; if ($task['closed'] <= $task['deadline']) { ++$report['onTime']; } }
+            if ($task['deadline']) {
+                $onTime = $task['closed'] <= $task['deadline'];
+                $report['deadlineTasks'][$id] = $onTime;
+                ++$report['withDeadline'];
+                $report['onTime'] += (int)$onTime;
+            }
         }
         $report['taskReturns'][$id] = 0;
         $lastActivity = $task['created'];
@@ -179,6 +208,7 @@ function marketingReport(array $tasks, $from, $to, $now, $staleDays, array $cale
             if (!isset($report['employees'][$worker])) { $report['employees'][$worker] = ['tasks'=>0,'done'=>0,'returns'=>0,'stale'=>0,'hours'=>0]; }
             $report['employees'][$worker]['hours'] += $hours;
         }
+        if ($taskHours > 0) { $report['taskHours'][$id] = $taskHours; }
         $creator = $task['creator'] ?? 0;
         $departmentIds = array_unique($userDepartments[$creator] ?? []) ?: [0];
         $taskMetrics = [
@@ -203,9 +233,10 @@ function marketingReport(array $tasks, $from, $to, $now, $staleDays, array $cale
         }
         unset($project);
     }
-    foreach ($report['projects'] as $project) {
+    foreach ($report['projects'] as $projectKey => $project) {
         if ($creatorIds !== null && !isset($creatorIds[$tasks[$project['id']]['creator'] ?? 0])) { continue; }
         if ($project['id'] !== null) {
+            $report['projects'][$projectKey]['counted'] = true;
             ++$report['projectCount'];
             if ($project['tasks'] > 0) {
                 ++$report['rootsWithSubtasks'];

@@ -294,6 +294,102 @@ $comparisonFilters = [
     'stages' => $selectedStages,
     'comparison' => '1',
 ];
+$tabs = [
+    'monthly' => 'Динамика',
+    'tasks' => 'Задачи',
+    'employees' => 'Исполнители',
+    'initiators' => 'Инициаторы',
+    'departments' => 'Подразделения',
+    'tags' => 'Теги',
+    'stale' => 'Без движения',
+    'returns' => 'Возвраты',
+    'deadlines' => 'Сроки',
+    'hours' => 'Трудозатраты',
+    'comparison' => 'Сравнение периодов',
+];
+$taskViews = [
+    'counted' => 'Задачи из показателя',
+    'subtasks' => 'Задачи с подзадачами',
+    'active' => 'Активные задачи',
+    'done' => 'Завершённые задачи',
+];
+$requestedTab = $get('tab');
+$tab = isset($tabs[$requestedTab]) ? $requestedTab : ($showComparison ? 'comparison' : 'monthly');
+$requestedView = $get('view');
+$taskView = $tab === 'tasks' && isset($taskViews[$requestedView]) ? $requestedView : '';
+$navigationFilters = $comparisonFilters;
+unset($navigationFilters['comparison']);
+if ($customComparison) {
+    $navigationFilters['compare_from'] = $comparisonFrom->format('Y-m-d');
+    $navigationFilters['compare_to'] = $comparisonEnd->format('Y-m-d');
+}
+$tabUrl = static function ($target, $view = '') use ($navigationFilters) {
+    $params = $navigationFilters + ['tab' => $target];
+    if ($view !== '') { $params['view'] = $view; }
+    return '?' . http_build_query($params, '', '&') . '#md-tab-content';
+};
+$comparisonFilters['tab'] = 'comparison';
+$cards = [
+    ['Задачи', $current['projectCount'], 'tasks', 'counted'],
+    ['Задач с подзадачами', $formatSubtasks($current), 'tasks', 'subtasks'],
+    ['Активные задачи', $available['history'] ? $current['active'] : null, 'tasks', 'active'],
+    ['Завершённые задачи', $available['history'] ? $current['done'] : null, 'tasks', 'done'],
+    ['Выполнено в срок, %', $current['percent'], 'deadlines', ''],
+    ['Возвраты', $available['history'] ? $current['returns'] : null, 'returns', ''],
+    ['Без движения > ' . $staleDays . ' дней', count($current['stale']), 'stale', ''],
+    ['Трудозатраты, ч', $available['elapsed'] ? $current['hours'] : null, 'hours', ''],
+];
+$projectRows = $current['projects'];
+if ($taskView !== '') {
+    $projectRows = array_filter($projectRows, static function ($project) use ($taskView, $available) {
+        if (empty($project['counted'])) { return false; }
+        switch ($taskView) {
+            case 'subtasks': return $project['tasks'] > 0;
+            case 'active': return $available['history'] && $project['state'] !== null && $project['state'] !== 'done';
+            case 'done': return $available['history'] && $project['state'] === 'done';
+            default: return true;
+        }
+    });
+}
+$displayDate = static function ($value) use ($zone) {
+    return (new DateTimeImmutable('@' . $value))->setTimezone($zone)->format('d.m.Y H:i');
+};
+$renderBars = static function (array $rows, array $series, $vertical = false) use ($h, $fmt) {
+    $max = 0;
+    foreach ($rows as $row) {
+        foreach ($series as $key => $label) { $max = max($max, $row['values'][$key] ?? 0); }
+    }
+    if ($max <= 0) { return; }
+    ?>
+    <div class="md-chart" aria-hidden="true">
+        <?php if (count($series) > 1): ?>
+        <div class="md-legend">
+        <?php $index = 0; foreach ($series as $label): ?>
+            <span class="md-series-<?= $index++ ?>"><?= $h($label) ?></span>
+        <?php endforeach ?>
+        </div>
+        <?php endif ?>
+        <div class="<?= $vertical ? 'md-chart-months' : 'md-chart-rows' ?>">
+        <?php foreach ($rows as $row): ?>
+            <div class="md-chart-row">
+                <span><?= $h($row['label']) ?></span>
+                <div class="md-measures">
+                <?php $index = 0; foreach ($series as $key => $label):
+                    $value = $row['values'][$key] ?? null;
+                    if ($value !== null): ?>
+                    <div class="md-measure md-series-<?= $index ?>" title="<?= $h($label . ' · ' . $fmt($value)) ?>">
+                        <i style="--measure:<?= $value / $max * 100 ?>%"></i>
+                        <?php if (!$vertical): ?><span><?= $fmt($value) ?></span><?php endif ?>
+                    </div>
+                    <?php endif; ++$index;
+                endforeach ?>
+                </div>
+            </div>
+        <?php endforeach ?>
+        </div>
+    </div>
+    <?php
+};
 $appliedFilters = [
     'Группа' => $groupNames[$groupId],
     'Период' => $fromDate->format('d.m.Y') . ' — ' . $endDate->format('d.m.Y'),
@@ -353,10 +449,42 @@ $renderTimeline = static function ($timeline, array $labels, $fallback) use ($h,
 .md .applied-filters dd{margin:0;min-width:0}
 @media(max-width:620px){.md .choice-filters{grid-template-columns:1fr}}
 
+.md .card-link{display:block;color:inherit;text-decoration:none}
+.md .card-link:hover,.md .card-link:focus-visible{border-color:#1565cf;background:#edf5ff}
+.md .report-tabs{display:flex;flex-wrap:wrap;gap:6px;border-bottom:1px solid #dfe6ee;margin-top:24px;padding-bottom:8px}
+.md .report-tabs a{padding:7px 10px;border-radius:6px;text-decoration:none;color:#344a66}
+.md .report-tabs a:hover,.md .report-tabs a[aria-current]{background:#e8f1ff;color:#154b95}
+.md .report-tabs a[aria-current]{font-weight:bold}
+.md .tab-heading{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:16px}
+.md .tab-heading h2{margin:0}
+.md .tab-slice{margin:0 0 16px}
+.md .md-chart{background:#f5f8fc;border-radius:8px;padding:14px;margin:12px 0 18px}
+.md .md-chart-row{display:grid;grid-template-columns:minmax(115px, 1fr) 3fr;gap:10px;align-items:center;overflow-wrap:anywhere}
+.md .md-chart-rows{display:grid;gap:8px}
+.md .md-measures{display:grid;gap:5px}
+.md .md-measure{display:grid;grid-template-columns:minmax(0,1fr) 58px;align-items:center;gap:5px;min-height:16px}
+.md .md-series-0{--series:#1565cf}.md .md-series-1{--series:#11816c}.md .md-series-2{--series:#a66115}
+.md .md-measure i{display:block;width:var(--measure);height:12px;background:var(--series);border-radius:3px}
+.md .md-legend{display:flex;flex-wrap:wrap;gap:8px 18px;margin-bottom:12px}
+.md .md-legend span::before{content:"";display:inline-block;width:10px;height:10px;background:var(--series);margin-right:5px;border-radius:2px}
+.md .md-chart-months{display:flex;gap:12px;overflow:auto;padding-bottom:6px}
+.md .md-chart-months .md-chart-row{display:flex;flex-direction:column-reverse;gap:5px;min-width:65px}
+.md .md-chart-months .md-measures{display:flex;align-items:end;height:128px;border-bottom:1px solid #bcc9d8}
+.md .md-chart-months .md-measure{display:flex;align-items:end;width:16px;height:100%}
+.md .md-chart-months i{width:100%;height:var(--measure)}
+.md .md-chart-months .md-chart-row>span{white-space:nowrap}
+.md .md-deadline-chart{display:flex;align-items:center;gap:18px;flex-wrap:wrap}
+.md .md-deadline-ring{display:grid;place-items:center;width:108px;aspect-ratio:1;border-radius:50%;background:conic-gradient(#11816c var(--on-time),#a66115 0)}
+.md .md-deadline-ring strong{display:grid;place-items:center;width:76px;aspect-ratio:1;border-radius:50%;background:#fff;font-size:18px}
+.md #md-tab-content{scroll-margin:16px}
+.md #md-tab-content form+h3,.md #md-tab-content .scroll+h3{margin-top:22px}
 </style>
 <div class="md">
 <h1>Маркетинг · задачи и подзадачи</h1><p class="muted"><?= $h($today->format('d.m.Y H:i')) ?> МСК · Все задачи группы · выборка от лица администратора</p>
 <form class="panel filters" method="get">
+    <input type="hidden" name="tab" value="<?= $h($tab) ?>">
+    <?php if ($taskView !== ''): ?><input type="hidden" name="view" value="<?= $h($taskView) ?>"><?php endif ?>
+
 <?php if ($customComparison): ?>
     <input type="hidden" name="compare_from" value="<?= $h($comparisonFrom->format('Y-m-d')) ?>">
     <input type="hidden" name="compare_to" value="<?= $h($comparisonEnd->format('Y-m-d')) ?>">
@@ -535,42 +663,107 @@ BX.ready(function () {
 <?php if (!$available['history']): ?><div class="notice">История изменений недоступна: возвраты и исторические статусы не рассчитываются достоверно. Сравнение числа задач и часов доступно; исторические воронки и состояние задач недоступны.</div><?php endif ?>
 <?php if (!$available['elapsed']): ?><div class="notice">Учёт времени недоступен. Трудозатраты не заменяются длительностью задачи.</div><?php endif ?>
 <?php if (!$tasks): ?><div class="notice">В группе нет задач.</div><?php endif ?>
-<div class="cards"><?php foreach(['Задачи'=>$current['projectCount'],'Задач с подзадачами'=>$formatSubtasks($current),'Активные задачи'=>$available['history']?$current['active']:null,'Завершённые задачи'=>$available['history']?$current['done']:null,'Выполнено в срок, %'=>$current['percent'],'Возвраты'=>$available['history']?$current['returns']:null,'Без движения > '.$staleDays.' дней'=>count($current['stale']),'Трудозатраты, ч'=>$available['elapsed']?$current['hours']:null] as $label=>$value): ?><div class="card"><div class="muted"><?= $h($label) ?></div><div class="value"><?= is_string($value) ? $h($value) : $fmt($value) ?></div></div><?php endforeach ?></div>
-<section class="panel"><h2>Распределение задач и подзадач на конец периода</h2><div class="funnel"><?php foreach(['new'=>'Новая / отложена','work'=>'В работе','review'=>'Согласование','done'=>'Завершена'] as $key=>$label): ?><div><?= $label ?><div class="value"><?= $available['history']?$current['funnel'][$key]:'—' ?></div><progress max="<?= max(1,$current['tasks']) ?>" value="<?= $available['history']?$current['funnel'][$key]:0 ?>"></progress></div><?php endforeach ?></div></section>
-<?php foreach ([
-    ['Исполнители', 'Исполнитель', 'Задачи и подзадачи (ответственный)', $current['employees'], static function ($id) use ($name) { return $id ? $name($id) : 'Не указан'; }],
-    ['Инициаторы', 'Инициатор', 'Поставлено задач и подзадач', $current['initiators'], static function ($id) use ($name) { return $id ? $name($id) : 'Не указан'; }],
-    ['Подразделения', 'Подразделение инициатора', 'Поставлено задач и подзадач', $current['departments'], static function ($id) use ($departmentName) { return $id ? $departmentName($id) : 'Не указано'; }],
-    ['Теги', 'Тег', 'Задачи и подзадачи с тегом', $current['tags'], 'strval'],
-] as [$title, $groupLabel, $tasksLabel, $rows, $groupName]): ?>
-<details class="panel md-list">
-    <summary><?= $h($title) ?></summary>
-    <div class="scroll">
-        <table>
-            <thead><tr>
-                <th scope="col"><?= $h($groupLabel) ?></th>
-                <th scope="col"><?= $h($tasksLabel) ?></th>
-                <th scope="col">Завершено за период</th>
-                <th scope="col">Возвраты</th>
-                <th scope="col">Без движения</th>
-                <th scope="col">Записано часов</th>
-            </tr></thead>
-            <tbody>
-            <?php foreach ($rows as $id=>$row): ?>
-                <tr>
-                    <td><?= $h($groupName($id)) ?></td>
-                    <?php foreach (['tasks','done','returns','stale','hours'] as $key): ?>
-                    <td><?= $fmt(($key==='returns' && !$available['history']) || ($key==='hours' && !$available['elapsed']) ? null : $row[$key]) ?></td>
-                    <?php endforeach ?>
-                </tr>
-            <?php endforeach ?>
-            <?php if (!$rows): ?><tr><td colspan="6">Нет данных по выбранным условиям</td></tr><?php endif ?>
-            </tbody>
-        </table>
-    </div>
-</details>
+<div class="cards">
+<?php foreach ($cards as [$label, $value, $target, $view]): ?>
+    <a class="card card-link" href="<?= $h($tabUrl($target, $view)) ?>">
+        <div class="muted"><?= $h($label) ?></div>
+        <div class="value"><?= is_string($value) ? $h($value) : $fmt($value) ?></div>
+    </a>
 <?php endforeach ?>
-<details class="panel md-list"><summary>Задачи</summary><div class="scroll"><table><thead><tr><th scope="col">Инициатор / подразделение</th><th>Задача</th><th scope="col">Теги</th><th>Ответственный / соисполнители</th><th>Состояние</th><th>Рабочие дни в работе</th><th>Подзадач</th><th>Возвраты</th><th>Часы за период / сотрудники</th><th>Воронка по статусам</th><th>Воронка по стадиям канбана</th></tr></thead><tbody><?php foreach($current['projects'] as $project): ?>
+</div>
+<nav class="report-tabs" aria-label="Разделы отчёта">
+<?php foreach ($tabs as $id => $title): ?>
+    <a href="<?= $h($tabUrl($id)) ?>" <?= $id === $tab ? 'aria-current="page"' : '' ?>><?= $h($title) ?></a>
+<?php endforeach ?>
+</nav>
+<section class="panel" id="md-tab-content" data-tab="<?= $h($tab) ?>" aria-labelledby="md-tab-title">
+<div class="tab-heading">
+    <h2 id="md-tab-title"><?= $h($tabs[$tab]) ?></h2>
+    <button type="button" id="md-export" hidden>Экспорт в Excel</button>
+</div>
+<?php if ($tab === 'monthly'): ?>
+    <?php
+    $months = marketingMonthlyActivity($reportTasks, $fromDate, $toDate, $now, $selectedStatuses, $selectedStages, $defaultStage, $creatorIds, $available['history']);
+    $monthSeries = ['created'=>'Создано', 'closed'=>'Завершено', 'waiting'=>'Ждут выполнения'];
+    $chart = [];
+    foreach ($months as $month => $values) { $chart[] = ['label'=>$month, 'values'=>$values]; }
+    $renderBars($chart, $available['history'] ? $monthSeries : array_slice($monthSeries, 0, 2, true), true);
+    ?>
+    <p class="muted">Создано и завершено за месяц по дате создания и последнего закрытия. Ожидание — статус «Ждёт выполнения» на конец месяца. Для неполных месяцев учитываются только даты выбранного периода по момент обновления. Статусы и стадии проверяются на конец отображаемой части месяца.</p>
+    <div class="scroll"><table>
+        <thead><tr><th scope="col">Месяц</th><?php foreach ($monthSeries as $label): ?><th scope="col"><?= $h($label) ?></th><?php endforeach ?></tr></thead>
+        <tbody>
+        <?php foreach ($months as $month => $values): ?>
+            <tr><td><?= $h($month) ?></td><?php foreach ($values as $value): ?><td><?= $fmt($value) ?></td><?php endforeach ?></tr>
+        <?php endforeach ?>
+        <?php if (!$months): ?><tr><td colspan="4">Нет данных за выбранный период</td></tr><?php endif ?>
+        </tbody>
+    </table></div>
+    <?php if ($available['history']): ?>
+    <h3>Состояние на конец периода</h3>
+    <?php
+    $chart = [];
+    foreach (['new'=>'Новая / отложена', 'work'=>'В работе', 'review'=>'Согласование', 'done'=>'Завершена'] as $key => $label) {
+        $chart[] = ['label'=>$label, 'values'=>['count'=>$current['funnel'][$key]]];
+    }
+    $renderBars($chart, ['count'=>'Задачи и подзадачи']);
+    ?>
+    <div class="scroll"><table>
+        <thead><tr><th scope="col">Состояние</th><th scope="col">Задачи и подзадачи</th></tr></thead>
+        <tbody><?php foreach ($chart as $row): ?><tr><td><?= $h($row['label']) ?></td><td><?= $fmt($row['values']['count']) ?></td></tr><?php endforeach ?></tbody>
+    </table></div>
+    <?php endif ?>
+<?php elseif (in_array($tab, ['employees', 'initiators', 'departments', 'tags'], true)): ?>
+    <?php
+    $groups = [
+        'employees' => ['Исполнитель', 'Задачи и подзадачи (ответственный)', $name],
+        'initiators' => ['Инициатор', 'Поставлено задач и подзадач', $name],
+        'departments' => ['Подразделение инициатора', 'Поставлено задач и подзадач', $departmentName],
+        'tags' => ['Тег', 'Задачи и подзадачи с тегом', 'strval'],
+    ];
+    [$groupLabel, $tasksLabel, $groupName] = $groups[$tab];
+    $rows = $current[$tab];
+    uasort($rows, static function ($a, $b) { return $b['tasks'] <=> $a['tasks']; });
+    $groupLabelForId = static function ($id) use ($groupName, $tab) {
+        return $id || $tab === 'tags' ? $groupName($id) : 'Не указано';
+    };
+    $chart = [];
+    foreach (array_slice($rows, 0, 10, true) as $id => $row) {
+        $chart[] = ['label'=>$groupLabelForId($id), 'values'=>$row];
+    }
+    if ($chart && reset($rows)['tasks'] > 0) { echo '<h3>До 10 строк по числу задач</h3>'; }
+    $renderBars($chart, ['tasks'=>'Задачи', 'done'=>'Завершено за период']);
+    ?>
+    <div class="scroll"><table>
+        <thead><tr>
+            <th scope="col"><?= $h($groupLabel) ?></th><th scope="col"><?= $h($tasksLabel) ?></th>
+            <th scope="col">Завершено за период</th><th scope="col">Возвраты</th>
+            <th scope="col">Без движения</th><th scope="col">Записано часов</th>
+        </tr></thead>
+        <tbody>
+        <?php foreach ($rows as $id => $row): ?>
+            <tr><td><?= $h($groupLabelForId($id)) ?></td>
+            <?php foreach (['tasks','done','returns','stale','hours'] as $key): ?>
+                <td><?= $fmt(($key==='returns' && !$available['history']) || ($key==='hours' && !$available['elapsed']) ? null : $row[$key]) ?></td>
+            <?php endforeach ?></tr>
+        <?php endforeach ?>
+        <?php if (!$rows): ?><tr><td colspan="6">Нет данных по выбранным условиям</td></tr><?php endif ?>
+        </tbody>
+    </table></div>
+<?php elseif ($tab === 'tasks'): ?>
+    <?php if ($taskView !== ''): ?>
+        <p class="tab-slice" data-view-label="<?= $h($taskViews[$taskView]) ?>"><?= $h($taskViews[$taskView]) ?> · <a href="<?= $h($tabUrl('tasks')) ?>">Снять фильтр показателя</a></p>
+    <?php endif ?>
+    <?php if ($available['history'] && $projectRows):
+        $counts = ['Активные'=>0, 'Завершённые'=>0, 'Состояние недоступно'=>0];
+        foreach ($projectRows as $project) {
+            ++$counts[$project['state'] === 'done' ? 'Завершённые' : ($project['state'] === null ? 'Состояние недоступно' : 'Активные')];
+        }
+        $chart = [];
+        foreach ($counts as $label => $count) { $chart[] = ['label'=>$label, 'values'=>['count'=>$count]]; }
+        $renderBars($chart, ['count'=>'Строки в таблице']);
+    endif ?>
+<div class="scroll"><table><thead><tr><th scope="col">Инициатор / подразделение</th><th>Задача</th><th scope="col">Теги</th><th>Ответственный / соисполнители</th><th>Состояние</th><th>Рабочие дни в работе</th><th>Подзадач</th><th>Возвраты</th><th>Часы за период / сотрудники</th><th>Воронка по статусам</th><th>Воронка по стадиям канбана</th></tr></thead><tbody><?php foreach($projectRows as $project): ?>
 <?php
 $root = $tasks[$project['id']] ?? null;
 $creator = $root['creator'] ?? 0;
@@ -586,12 +779,79 @@ $departments = $userDepartments[$creator] ?? [];
 <td class="wrap"><?= $link($project['id'],$project['title']) ?><?php if ($creatorIds !== null && $project['id'] !== null && !isset($creatorIds[$tasks[$project['id']]['creator']])): ?><div class="muted">Родительская задача подзадач из выборки</div><?php endif ?></td><td class="wrap"><?= $project['tags'] ? $h(implode(', ', array_keys($project['tags']))) : '—' ?></td><td class="wrap"><?= $project['responsible']?$h($name($project['responsible'])):'Недоступен' ?><div class="muted"><?php $members=array_diff(array_keys($project['members']),[$project['responsible']]); echo $h(implode(', ',array_map($name,$members))); ?></div></td><td><?= !$available['history']?'Нет данных':($project['state']===null?'Недоступно':($project['state']==='done'?'Завершён':'Активен')) ?></td><td><?= $fmt($project['days']) ?></td><td><?= $project['tasks'] ?></td><td><?= $fmt($available['history']?$project['returns']:null) ?></td><td><?= $fmt($available['elapsed']?$project['hours']:null) ?><?php if ($available['elapsed']): foreach ($project['employeeHours'] as $worker=>$hours): ?><div class="muted"><?= $h($name($worker)) ?>: <?= $fmt($hours) ?> ч</div><?php endforeach; endif ?></td>
 <td><?php $renderTimeline($available['history'] && $root ? marketingTaskTimeline($root, 'STATUS', $cutoff) : null, $statusNames, 'Статус'); ?></td>
 <td><?php $renderTimeline($available['history'] && $stageNames && !empty($root['in_group']) ? marketingTaskTimeline($root, 'STAGE_ID', $cutoff, $defaultStage) : null, $stageNames, 'Стадия'); ?></td>
-</tr><?php endforeach ?></tbody></table></div></details>
-<details class="panel md-list"><summary>Задачи и подзадачи без движения</summary><div class="scroll"><table><thead><tr><th>Задача</th><th scope="col">Теги</th><th>Ответственный</th><th>Дней без движения</th></tr></thead><tbody><?php foreach($current['stale'] as $id=>$item): ?><tr><td class="wrap"><?= $link($id,$item['title']) ?></td><td class="wrap"><?= $taskTags($id) ?></td><td><?= $h($name($tasks[$id]['responsible'])) ?></td><td><?= $item['days'] ?></td></tr><?php endforeach ?><?php if (!$current['stale']): ?><tr><td colspan="4">Нет задач по выбранным условиям</td></tr><?php endif ?></tbody></table></div></details>
-<details class="panel md-list"><summary>Возвраты по задачам и подзадачам</summary><div class="scroll"><table><thead><tr><th>Задача</th><th scope="col">Теги</th><th>Ответственный</th><th>Возвраты за период</th></tr></thead><tbody><?php foreach($current['taskReturns'] as $id=>$count): ?><tr><td class="wrap"><?= $link($id,$tasks[$id]['title']) ?></td><td class="wrap"><?= $taskTags($id) ?></td><td><?= $h($name($tasks[$id]['responsible'])) ?></td><td><?= $available['history']?$count:'—' ?></td></tr><?php endforeach ?></tbody></table></div></details>
-<details class="panel md-list" id="md-comparison" <?= $showComparison ? 'open' : '' ?>>
-<summary>Сравнение периодов</summary>
-<form class="filters" method="get" action="#md-comparison">
+</tr><?php endforeach ?>
+<?php if (!$projectRows): ?><tr><td colspan="11">Нет задач по выбранным условиям</td></tr><?php endif ?>
+</tbody></table></div>
+<?php elseif (in_array($tab, ['stale', 'returns', 'deadlines', 'hours'], true)): ?>
+    <?php
+    $detailLabels = [
+        'stale'=>'Дней без движения',
+        'returns'=>'Возвраты за период',
+        'deadlines'=>'Результат',
+        'hours'=>'Записано часов',
+    ];
+    $detailAvailable = ($tab !== 'returns' || $available['history']) && ($tab !== 'hours' || $available['elapsed']);
+    switch ($tab) {
+        case 'stale':
+            $detailRows = [];
+            foreach ($current['stale'] as $id => $item) { $detailRows[$id] = $item['days']; }
+            break;
+        case 'returns': $detailRows = $detailAvailable ? array_filter($current['taskReturns']) : []; break;
+        case 'deadlines': $detailRows = $current['deadlineTasks']; break;
+        default: $detailRows = $detailAvailable ? $current['taskHours'] : [];
+    }
+    arsort($detailRows);
+    if ($tab !== 'deadlines') {
+        $chart = [];
+        foreach (array_slice($detailRows, 0, 10, true) as $id => $value) {
+            $chart[] = ['label'=>$tasks[$id]['title'], 'values'=>['count'=>$value]];
+        }
+        if ($chart) { echo '<h3>До 10 задач с наибольшим значением</h3>'; }
+        $renderBars($chart, ['count'=>$detailLabels[$tab]]);
+    }
+    ?>
+    <?php if ($tab === 'deadlines'): ?>
+        <p class="muted">Задачи и подзадачи, завершённые в выбранном периоде с указанным сроком.</p>
+        <?php if ($current['withDeadline']): ?>
+        <div class="md-chart md-deadline-chart" role="img" aria-label="<?= $h('В срок: ' . $current['onTime'] . ' из ' . $current['withDeadline']) ?>">
+            <div class="md-deadline-ring" style="--on-time:<?= $current['percent'] ?>%" aria-hidden="true">
+                <strong><?= $fmt($current['percent']) ?>%</strong>
+            </div>
+            <div class="md-legend" aria-hidden="true">
+                <span class="md-series-1">В срок · <?= $fmt($current['onTime']) ?></span>
+                <span class="md-series-2">С опозданием · <?= $fmt($current['withDeadline'] - $current['onTime']) ?></span>
+            </div>
+        </div>
+        <?php endif ?>
+    <?php endif ?>
+    <div class="scroll"><table>
+        <thead><tr>
+            <th scope="col">Задача</th><th scope="col">Теги</th><th scope="col">Ответственный</th>
+            <?php if ($tab === 'deadlines'): ?><th scope="col">Срок</th><th scope="col">Завершена</th><?php endif ?>
+            <th scope="col"><?= $h($detailLabels[$tab]) ?></th>
+        </tr></thead>
+        <tbody>
+        <?php foreach ($detailRows as $id => $value): ?>
+            <tr>
+                <td class="wrap"><?= $link($id, $tasks[$id]['title']) ?></td>
+                <td class="wrap"><?= $taskTags($id) ?></td>
+                <td><?= $h($name($tasks[$id]['responsible'])) ?></td>
+                <?php if ($tab === 'deadlines'): ?>
+                    <td><?= $h($displayDate($tasks[$id]['deadline'])) ?></td>
+                    <td><?= $h($displayDate($tasks[$id]['closed'])) ?></td>
+                    <td><?= $value ? 'В срок' : 'С опозданием' ?></td>
+                <?php else: ?>
+                    <td><?= $fmt($value) ?></td>
+                <?php endif ?>
+            </tr>
+        <?php endforeach ?>
+        <?php if (!$detailRows): ?>
+            <tr><td colspan="<?= $tab === 'deadlines' ? 6 : 4 ?>"><?= $detailAvailable ? 'Нет задач по выбранным условиям' : 'Данные недоступны' ?></td></tr>
+        <?php endif ?>
+        </tbody>
+    </table></div>
+<?php elseif ($tab === 'comparison'): ?>
+<form class="filters" method="get" action="#md-tab-content">
     <?php foreach ($comparisonFilters as $field => $value): ?>
         <?php if (is_array($value)): ?>
             <?php foreach ($value as $item): ?>
@@ -609,13 +869,19 @@ $departments = $userDepartments[$creator] ?? [];
     </label>
     <button type="submit">Сравнить</button>
     <?php if ($hasComparisonDates): ?>
-        <a href="?<?= $h(http_build_query($comparisonFilters)) ?>#md-comparison">Вернуть предыдущий период</a>
+        <a href="?<?= $h(http_build_query($comparisonFilters)) ?>#md-tab-content">Вернуть предыдущий период</a>
     <?php endif ?>
 </form>
 <?php if ($hasComparisonDates && !$customComparison): ?>
     <p class="notice" role="alert">Укажите обе даты в правильном порядке. Диапазон должен быть не более 10 лет. Пока показан предыдущий период.</p>
 <?php endif ?>
-<p class="muted">Текущий период · <?= $h($appliedFilters['Период']) ?>. Период сравнения · <?= $h($comparisonFrom->format('d.m.Y') . ' — ' . $comparisonEnd->format('d.m.Y')) ?>.<?php if ($endDate > $today || $comparisonEnd > $today): ?> Данные за будущие даты не учитываются.<?php endif ?></p>
+<p class="muted" data-comparison-range="<?= $h($comparisonFrom->format('d.m.Y') . ' — ' . $comparisonEnd->format('d.m.Y')) ?>">Текущий период · <?= $h($appliedFilters['Период']) ?>. Период сравнения · <?= $h($comparisonFrom->format('d.m.Y') . ' — ' . $comparisonEnd->format('d.m.Y')) ?>.<?php if ($endDate > $today || $comparisonEnd > $today): ?> Данные за будущие даты не учитываются.<?php endif ?></p>
+<?php
+$renderBars([
+    ['label'=>'Задачи', 'values'=>['current'=>$current['projectCount'], 'comparison'=>$comparison['projectCount']]],
+    ['label'=>'Завершено задач и подзадач за период', 'values'=>['current'=>$current['closed'], 'comparison'=>$comparison['closed']]],
+], ['current'=>'Текущий период', 'comparison'=>'Период сравнения']);
+?>
 <div class="scroll"><table><thead><tr><th>Показатель</th><th>Текущий</th><th>Период сравнения</th><th>Изменение</th></tr></thead><tbody><?php foreach(['active'=>'Активные задачи','done'=>'Завершённые задачи','closed'=>'Завершено задач и подзадач за период','percent'=>'В срок, %','returns'=>'Возвраты','hours'=>'Трудозатраты, ч'] as $key=>$label): $a=$current[$key]; $b=$comparison[$key]; if ((!$available['history'] && in_array($key,['active','done','returns'],true)) || (!$available['elapsed'] && $key==='hours')) { $a=$b=null; } ?><tr><td><?= $label ?></td><td><?= $fmt($a) ?></td><td><?= $fmt($b) ?></td><td><?= $a===null||$b===null?'—':(($a-$b>0?'+':'').$fmt($a-$b).($key==='percent'?' п.п.':'')) ?></td></tr><?php endforeach ?><tr>
     <td>Задач с подзадачами</td>
     <td><?= $h($formatSubtasks($current)) ?></td>
@@ -625,7 +891,69 @@ $departments = $userDepartments[$creator] ?? [];
         'subtasksInCountedRoots'=>$current['subtasksInCountedRoots']-$comparison['subtasksInCountedRoots'],
     ])) ?></td>
 </tr>
-<tr><td>Задачи</td><td><?= $current['projectCount'] ?></td><td><?= $comparison['projectCount'] ?></td><td><?= $current['projectCount']-$comparison['projectCount'] ?></td></tr></tbody></table></div></details>
+<tr><td>Задачи</td><td><?= $current['projectCount'] ?></td><td><?= $comparison['projectCount'] ?></td><td><?= $current['projectCount']-$comparison['projectCount'] ?></td></tr></tbody></table></div>
+<?php endif ?>
+</section>
+<script>
+(function () {
+    const panel = document.getElementById('md-tab-content');
+    const button = document.getElementById('md-export');
+    const xmlEscape = function (text) {
+        return text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g, '')
+            .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    };
+    function cell(text, numeric) {
+        const value = text.trim().replace(/\s+/g, ' ');
+        const number = numeric && /^[+-]?\d+(?: \d{3})*(?:,\d+)?$/.test(value);
+        return number
+            ? '<Cell><Data ss:Type="Number">' + value.replace(/ /g, '').replace(',', '.').replace(/^\+/, '') + '</Data></Cell>'
+            : '<Cell><Data ss:Type="String">' + xmlEscape(value) + '</Data></Cell>';
+    }
+    function row(cells) {
+        return '<Row>' + cells.join('') + '</Row>';
+    }
+    const worksheet = function (title, rows) {
+        return '<Worksheet ss:Name="' + title + '"><Table>' + rows.join('') + '</Table></Worksheet>';
+    };
+    button.hidden = false;
+    button.addEventListener('click', function () {
+        const tables = Array.from(panel.querySelectorAll('table'));
+        const sheets = tables.map(function (table, index) {
+            const rows = Array.from(table.rows).filter(function (tr) {
+                return !Array.from(tr.cells).some(function (td) { return td.colSpan > 1; });
+            }).map(function (tr) {
+                return row(Array.from(tr.cells, function (td, i) {
+                    return cell(td.innerText || td.textContent, i > 0 && td.tagName === 'TD' && !td.classList.contains('wrap'));
+                }));
+            });
+            return worksheet(index === 0 ? 'Данные' : 'Состояние на конец периода', rows);
+        });
+        const filters = Array.from(document.querySelectorAll('.applied-filters dl > div'), function (filter) {
+            return row([cell(filter.querySelector('dt').textContent), cell(filter.querySelector('dd').textContent)]);
+        });
+        filters.unshift(row([cell('Раздел'), cell(document.getElementById('md-tab-title').textContent)]));
+        const slice = panel.querySelector('.tab-slice');
+        if (slice) { filters.push(row([cell('Детализация'), cell(slice.dataset.viewLabel)])); }
+        const comparison = panel.querySelector('[data-comparison-range]');
+        if (comparison) { filters.push(row([cell('Период сравнения'), cell(comparison.dataset.comparisonRange)])); }
+        sheets.push(worksheet('Фильтры отчёта', filters));
+
+        const workbook = '<' + '?xml version="1.0" encoding="UTF-8"?>\n'
+            + '<' + '?mso-application progid="Excel.Sheet"?>\n'
+            + '<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">'
+            + sheets.join('') + '</Workbook>';
+        const url = URL.createObjectURL(new Blob([workbook], {type:'application/vnd.ms-excel;charset=utf-8'}));
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = 'dashboard-' + panel.dataset.tab + '.xml';
+        link.hidden = true;
+        document.body.append(link);
+        link.click();
+        link.remove();
+        setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+    });
+})();
+</script>
 <details class="panel">
     <summary>Как считаются показатели</summary>
     <p>Задачи верхнего уровня объединяют свои подзадачи. В таблице «Задачи» показаны теги задач и подзадач, вошедших в отчёт по каждой строке. В показателе «Задач с подзадачами» в скобках указано число подзадач, вошедших в отчёт по этим задачам. По постановщику учитываются все выбранные сотрудники и сотрудники выбранных подразделений, включая вложенные отделы. Фильтр «Теги» ищет любое из выбранных значений среди собственных тегов задачи или подзадачи. В фильтре «Статусы» пресет «В работе» объединяет несколько статусов из списка задач Битрикса. Фильтры «Статусы» и «Стадии канбана» используют состояние на конец каждого сравниваемого диапазона. Все заполненные фильтры применяются одновременно.</p>
