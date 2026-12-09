@@ -906,15 +906,90 @@ $renderBars([
         const value = text.trim().replace(/\s+/g, ' ');
         const number = numeric && /^[+-]?\d+(?: \d{3})*(?:,\d+)?$/.test(value);
         return number
-            ? '<Cell><Data ss:Type="Number">' + value.replace(/ /g, '').replace(',', '.').replace(/^\+/, '') + '</Data></Cell>'
-            : '<Cell><Data ss:Type="String">' + xmlEscape(value) + '</Data></Cell>';
+            ? '<c><v>' + value.replace(/ /g, '').replace(',', '.').replace(/^\+/, '') + '</v></c>'
+            : '<c t="inlineStr"><is><t>' + xmlEscape(value).replace(/_x[0-9a-f]{4}_/gi, '_x005F_$&') + '</t></is></c>';
     }
     function row(cells) {
-        return '<Row>' + cells.join('') + '</Row>';
+        return '<row>' + cells.join('') + '</row>';
     }
-    const worksheet = function (title, rows) {
-        return '<Worksheet ss:Name="' + title + '"><Table>' + rows.join('') + '</Table></Worksheet>';
-    };
+
+    // XLSX packages its XML parts in a ZIP archive. Store the parts without compression.
+    function zip(parts, mimeType) {
+        const encoder = new TextEncoder();
+        const crcTable = Uint32Array.from({length: 256}, function (_, index) {
+            let crc = index;
+            for (let bit = 0; bit < 8; bit++) {
+                crc = (crc >>> 1) ^ ((crc & 1) ? 0xedb88320 : 0);
+            }
+            return crc;
+        });
+        function writeHeader(bytes, fields) {
+            const buffer = new Uint8Array(bytes);
+            const view = new DataView(buffer.buffer);
+            let position = 0;
+            fields.forEach(function (value) {
+                if (Array.isArray(value)) {
+                    view.setUint32(position, value[0], true);
+                    position += 4;
+                } else {
+                    view.setUint16(position, value, true);
+                    position += 2;
+                }
+            });
+            return buffer;
+        }
+        const entries = [];
+        const directory = [];
+        let offset = 0;
+        let directorySize = 0;
+        Object.entries(parts).forEach(function ([path, content]) {
+            const name = encoder.encode(path);
+            const data = encoder.encode(content);
+            let crc = 0xffffffff;
+            for (const byte of data) { crc = (crc >>> 8) ^ crcTable[(crc ^ byte) & 255]; }
+            const member = [20, 0, 0, 0, 33, [(crc ^ 0xffffffff) >>> 0], [data.length], [data.length], name.length, 0];
+            const local = writeHeader(30, [[0x04034b50], ...member]);
+            const central = writeHeader(46, [[0x02014b50], 20, ...member, 0, 0, 0, [0], [offset]]);
+            entries.push(local, name, data);
+            directory.push(central, name);
+            offset += local.length + name.length + data.length;
+            directorySize += central.length + name.length;
+        });
+        const count = directory.length / 2;
+        const end = writeHeader(22, [[0x06054b50], 0, 0, count, count, [directorySize], [offset], 0]);
+        return new Blob([...entries, ...directory, end], {type:mimeType});
+    }
+
+    function workbook(sheets) {
+        const spreadsheet = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
+        const office = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+        const packaging = 'http://schemas.openxmlformats.org/package/2006';
+        const types = 'application/vnd.openxmlformats-officedocument.spreadsheetml.';
+        const parts = {
+            '_rels/.rels': '<Relationships xmlns="' + packaging + '/relationships">'
+                + '<Relationship Id="rId1" Type="' + office + '/officeDocument" Target="xl/workbook.xml"/></Relationships>',
+        };
+        const sheetList = [];
+        const sheetLinks = [];
+        const overrides = [];
+        sheets.forEach(function (sheet, index) {
+            const id = index + 1;
+            const target = 'worksheets/sheet' + id + '.xml';
+            parts['xl/' + target] = '<worksheet xmlns="' + spreadsheet + '"><sheetData>' + sheet.rows.join('') + '</sheetData></worksheet>';
+            sheetList.push('<sheet name="' + xmlEscape(sheet.title).replace(/"/g, '&quot;') + '" sheetId="' + id + '" r:id="rId' + id + '"/>');
+            sheetLinks.push('<Relationship Id="rId' + id + '" Type="' + office + '/worksheet" Target="' + target + '"/>');
+            overrides.push('<Override PartName="/xl/' + target + '" ContentType="' + types + 'worksheet+xml"/>');
+        });
+        parts['xl/workbook.xml'] = '<workbook xmlns="' + spreadsheet + '" xmlns:r="' + office + '"><sheets>'
+            + sheetList.join('') + '</sheets></workbook>';
+        parts['xl/_rels/workbook.xml.rels'] = '<Relationships xmlns="' + packaging + '/relationships">'
+            + sheetLinks.join('') + '</Relationships>';
+        parts['[Content_Types].xml'] = '<Types xmlns="' + packaging + '/content-types">'
+            + '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+            + '<Override PartName="/xl/workbook.xml" ContentType="' + types + 'sheet.main+xml"/>'
+            + overrides.join('') + '</Types>';
+        return zip(parts, types + 'sheet');
+    }
     button.hidden = false;
     button.addEventListener('click', function () {
         const tables = Array.from(panel.querySelectorAll('table'));
@@ -926,7 +1001,7 @@ $renderBars([
                     return cell(td.innerText || td.textContent, i > 0 && td.tagName === 'TD' && !td.classList.contains('wrap'));
                 }));
             });
-            return worksheet(index === 0 ? 'Данные' : 'Состояние на конец периода', rows);
+            return {title:index === 0 ? 'Данные' : 'Состояние на конец периода', rows};
         });
         const filters = Array.from(document.querySelectorAll('.applied-filters dl > div'), function (filter) {
             return row([cell(filter.querySelector('dt').textContent), cell(filter.querySelector('dd').textContent)]);
@@ -936,16 +1011,11 @@ $renderBars([
         if (slice) { filters.push(row([cell('Детализация'), cell(slice.dataset.viewLabel)])); }
         const comparison = panel.querySelector('[data-comparison-range]');
         if (comparison) { filters.push(row([cell('Период сравнения'), cell(comparison.dataset.comparisonRange)])); }
-        sheets.push(worksheet('Фильтры отчёта', filters));
-
-        const workbook = '<' + '?xml version="1.0" encoding="UTF-8"?>\n'
-            + '<' + '?mso-application progid="Excel.Sheet"?>\n'
-            + '<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">'
-            + sheets.join('') + '</Workbook>';
-        const url = URL.createObjectURL(new Blob([workbook], {type:'application/vnd.ms-excel;charset=utf-8'}));
+        sheets.push({title:'Фильтры отчёта', rows:filters});
+        const url = URL.createObjectURL(workbook(sheets));
         const link = document.createElement('a');
         link.href = url;
-        link.download = 'dashboard-' + panel.dataset.tab + '.xml';
+        link.download = 'dashboard-' + panel.dataset.tab + '.xlsx';
         link.hidden = true;
         document.body.append(link);
         link.click();
