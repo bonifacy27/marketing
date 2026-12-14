@@ -1,0 +1,56 @@
+<?php
+require dirname(__DIR__, 2).'/dashboard_tasks.php';
+require dirname(__DIR__, 2).'/dashboard_metrics.php';
+$config = require dirname(__DIR__, 2).'/dashboard_config.php';
+
+function checkDashboard($condition, $message)
+{
+    if (!$condition) { throw new RuntimeException($message); }
+}
+
+$fetch = static function ($filter) {
+    checkDashboard(($filter['GROUP_ID'] ?? null) === 242 && $filter['ONLY_ROOT_TASKS'] === 'N', 'Unexpected ancestor lookup');
+    return [
+        ['ID'=>247384, 'GROUP_ID'=>163],
+        ['ID'=>247385, 'GROUP_ID'=>242, 'PARENT_ID'=>247384],
+        ['ID'=>261208, 'GROUP_ID'=>163],
+        ['ID'=>261209, 'GROUP_ID'=>242, 'PARENT_ID'=>261208],
+        ['ID'=>300000, 'GROUP_ID'=>242, 'PARENT_ID'=>247385],
+    ];
+};
+$rows = marketingLoadDashboardTasks($fetch, 242, static function ($ids) {
+    checkDashboard($ids === [247385,261209,300000], 'Wrong group selection');
+    return [['ID'=>247385,'STATUS'=>3], ['ID'=>261209,'STATUS'=>2], ['ID'=>300000,'STATUS'=>7]];
+});
+$start = strtotime('2025-01-01');
+$mid = strtotime('2025-02-01');
+$end = strtotime('2025-03-01');
+$tasks = [];
+foreach ($rows as $row) {
+    $tasks[$row['ID']] = [
+        'title'=>'Task '.$row['ID'], 'status'=>$row['STATUS'], 'created'=>$start, 'changed'=>null,
+        'stage'=>1, 'closed'=>null, 'start'=>null, 'responsible'=>10, 'creator'=>11, 'accomplices'=>[],
+        'tags'=>['Test'], 'logs'=>[], 'elapsed'=>[],
+    ];
+}
+$tasks[247385]['logs'][] = ['field'=>'STATUS', 'at'=>$mid, 'from'=>4, 'to'=>3];
+$report = static function ($from, $to) use ($tasks, $end, $config) {
+    return marketingReport($tasks, $from, $to, $end, 7, $config, [1=>'done'],
+        ['history'=>true,'elapsed'=>true], [], [], null, [11=>true], [11=>[12]]);
+};
+$a = $report($mid, $end);
+$b = $report($start, $mid);
+checkDashboard(array_keys($a['rows']) === [247385,261209,300000] && $a['tasks'] === 3, 'Tasks were merged');
+checkDashboard($a['statuses'][2] === 1 && $a['statuses'][3] === 1 && $a['statuses'][7] === 1, 'Status counts');
+checkDashboard(count($a['stale']) === 2 && $a['returns'] === 1 && !$b['returns'], 'Stale or return count');
+foreach (['employees'=>10,'initiators'=>11,'departments'=>12,'tags'=>'Test'] as $key=>$id) {
+    checkDashboard($a[$key][$id]['status_3'] === 1 && $b[$key][$id]['status_4'] === 1, $key);
+}
+$tasks[300000]['status'] = 1;
+$tasks[261209]['logs'][] = ['field'=>'STATUS', 'at'=>$mid, 'from'=>1, 'to'=>2];
+$waiting = marketingReport($tasks, $mid, $end, $end, 7, $config, [], ['history'=>true], [2]);
+checkDashboard($waiting['tasks'] === 2 && $waiting['statuses'][2] === 2, 'Merged waiting filter');
+checkDashboard(marketingStatusAt($tasks[261209], $mid) === 2, 'Historical waiting status');
+$timeline = marketingTaskTimeline($tasks[261209], 'STATUS', $end);
+checkDashboard($timeline['segments'] === [['state'=>2,'from'=>$start,'to'=>$end]], 'Merged waiting interval');
+echo "OK\n";
