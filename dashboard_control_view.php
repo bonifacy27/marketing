@@ -32,7 +32,7 @@ $personName = static function ($id) use ($name) { return $id ? $name($id) : 'Н�
 </style>
 <div class="watch">
 <p><strong><?= count($control['issues']) ?> из <?= $control['open'] ?> открытых задач требуют внимания</strong> · Все даты создания, на <?= $today->format('d.m.Y H:i') ?> МСК</p>
-<table hidden data-sheet="Контроль">
+<table hidden data-sheet="Мониторинг текущих задач">
 <thead><tr><th>Показатель</th><th>Сейчас</th><th>Неделю назад, оценка</th></tr></thead>
 <tbody><?php foreach ($reasons as $key=>$label): ?>
 <tr><td><?= $h($label) ?></td><td><?= $key === 'returns' && !$available['history'] ? '—' : ($control['counts'][$key] ?? 0) ?></td>

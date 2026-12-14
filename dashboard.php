@@ -258,7 +258,7 @@ foreach ($reportTasks as &$task) {
 }
 unset($task);
 $tabs = [
-    'control' => 'Контроль',
+    'control' => 'Мониторинг текущих задач',
     'monthly' => 'Динамика',
     'tasks' => 'Задачи',
     'employees' => 'Исполнители',
@@ -345,7 +345,8 @@ $groups = [
 $comparisonFilters['tab'] = 'comparison';
 $cards = $tab === 'control' ? [] : [
     ['Задачи', $current['tasks'], 'tasks'],
-    ['Выполнено в срок, %', $current['percent'], 'deadlines'],
+    ['Выполнено в срок', $current['percent'] === null ? null :
+        $fmt($current['onTime']).' ('.str_replace('.', ',', (string)$current['percent']).'%)', 'deadlines'],
     ['Возвраты', $available['history'] ? $current['returns'] : null, 'returns'],
     ['Без движения > ' . $staleDays . ' дней', count($current['stale']), 'stale'],
     ['Трудозатраты, ч', $available['elapsed'] ? $current['hours'] : null, 'hours'],
@@ -418,7 +419,7 @@ $renderTimeline = static function ($timeline, array $labels, $fallback) use ($h,
         return (new DateTimeImmutable('@' . $timestamp))->setTimezone($zone)->format('d.m.Y H:i');
     };
     ?>
-    <details class="timeline">
+    <details class="timeline" data-total="<?= $timeline['completed'] ? 'Завершена за' : 'Всего' ?> <?= (int)round($timeline['seconds']/86400) ?> дн.">
         <summary><?= $timeline['completed'] ? 'Завершена за' : 'Всего' ?> <?= $days($timeline['seconds']) ?></summary>
         <ol>
         <?php foreach ($timeline['segments'] as $segment): ?>
@@ -473,10 +474,13 @@ $renderTimeline = static function ($timeline, array $labels, $fallback) use ($h,
 
 .md .card-link{display:block;color:inherit;text-decoration:none}
 .md .card-link:hover,.md .card-link:focus-visible{border-color:#1565cf;background:#edf5ff}
-.md .report-tabs{display:flex;flex-wrap:wrap;gap:6px;border-bottom:1px solid #dfe6ee;margin-top:24px;padding-bottom:8px}
-.md .report-tabs a{padding:7px 10px;border-radius:6px;text-decoration:none;color:#344a66}
-.md .report-tabs a:hover,.md .report-tabs a[aria-current]{background:#e8f1ff;color:#154b95}
-.md .report-tabs a[aria-current]{font-weight:bold}
+.md .report-tabs{display:flex;flex-wrap:wrap;gap:8px;margin-top:22px;padding:12px;background:#e6eef9;border:1px solid #c2d3eb;border-radius:12px}
+.md .report-tabs a{padding:9px 13px;border:1px solid #b1c6e1;background:#fff;border-radius:7px;text-decoration:none;color:#183e70;font-weight:600;line-height:1.35;box-shadow:0 1px 2px #17345c12}
+.md .report-tabs a:hover{border-color:#2160ac;background:#f3f8ff}
+.md .report-tabs a[aria-current]{background:#124fa3;color:white;border-color:#0f468d;box-shadow:0 2px 5px #123c7729}
+.md .report-tabs a:focus-visible{outline:3px solid #0a396c;outline-offset:2px}
+.md .cards .value{overflow-wrap:anywhere;font-size:clamp(21px,2vw,29px)}
+@media(max-width:600px){.md .report-tabs{padding:8px;gap:6px}.md .report-tabs a{flex:1 1 125px;text-align:center;padding:9px 6px}.md .report-tabs a:first-child{flex-basis:100%}}
 .md .tab-heading{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:16px}
 .md .tab-heading h2{margin:0}
 .md .tab-slice{margin:0 0 16px}
@@ -768,7 +772,7 @@ BX.ready(function () {
     </table></div>
 <?php elseif ($tab === 'tasks'): ?>
     <?php $statusChart(); ?>
-<div class="scroll"><table><thead><tr><th scope="col">Инициатор / подразделение</th><th>Задача</th><th scope="col">Теги</th><th>Ответственный / соисполнители</th><th>Статус</th><th>В работе, р.д.</th><th>Возвраты</th><th>Часы за период / сотрудники</th><th>Воронка по статусам</th></tr></thead><tbody><?php foreach($current['rows'] as $item): ?>
+<div class="scroll"><table><thead><tr><th scope="col">Инициатор / подразделение</th><th>Задача</th><th scope="col">Теги</th><th>Ответственный / соисполнители</th><th>Статус</th><th>В работе, р.д.</th><th>Возвраты</th><th>Часы за период / сотрудники</th><th data-timeline>Воронка по статусам</th></tr></thead><tbody><?php foreach($current['rows'] as $item): ?>
 <?php
 $taskRow = $tasks[$item['id']] ?? null;
 $creator = $taskRow['creator'] ?? 0;
@@ -1064,6 +1068,7 @@ foreach ($a + $b as $id=>$unused) {
     button.addEventListener('click', function () {
         const tables = Array.from(panel.querySelectorAll('table'));
         const sheets = tables.map(function (table) {
+            const timelineHeader = table.querySelector('th[data-timeline]');
             const rows = Array.from(table.rows).filter(function (tr) {
                 return !Array.from(tr.cells).some(function (td) { return td.colSpan > 1; });
             }).map(function (tr) {
@@ -1071,19 +1076,23 @@ foreach ($a + $b as $id=>$unused) {
                 return row([cell(tr.parentElement.tagName === 'THEAD' ? 'Проект' : panel.dataset.project)]
                     .concat(cells.map(function (td, i) {
                         if (td.dataset.exportValue) { return cell(td.dataset.exportValue); }
-                        const timeline = td.querySelector('details.timeline');
-                        if (timeline) {
-                            const lines = Array.from(timeline.querySelectorAll('summary, li'), function (part) {
+                        if (td === timelineHeader) {
+                            return cell(td.textContent) + cell('Статусы и периоды');
+                        }
+                        if (timelineHeader && i === timelineHeader.cellIndex) {
+                            const timeline = td.querySelector('details.timeline');
+                            if (!timeline) { return cell('—') + cell(td.textContent); }
+                            const lines = Array.from(timeline.querySelectorAll('li'), function (part) {
                                 return part.textContent.trim().replace(/\s+/g, ' ');
                             });
-                            return '<c s="1" t="inlineStr"><is><t>' + xmlEscape(lines.join('\n')) + '</t></is></c>';
+                            return cell(timeline.dataset.total) + '<c s="1" t="inlineStr"><is><t>' + xmlEscape(lines.join('\n')) + '</t></is></c>';
                         }
                         return cell(td.innerText || td.textContent, i > 0 && td.tagName === 'TD' && !td.classList.contains('wrap'));
                     })));
             });
-            const timeline = table.querySelector('td .timeline');
-            const column = timeline ? timeline.closest('td').cellIndex + 2 : 0; // Excel includes the project column.
-            const columns = column ? '<cols><col min="' + column + '" max="' + column + '" width="78" customWidth="1"/></cols>' : '';
+            const column = timelineHeader ? timelineHeader.cellIndex + 2 : 0; // Excel includes the project column.
+            const columns = column ? '<cols><col min="' + column + '" max="' + column + '" width="28" customWidth="1"/>'
+                + '<col min="' + (column+1) + '" max="' + (column+1) + '" width="78" customWidth="1"/></cols>' : '';
             return {title:table.dataset.sheet || 'Данные', rows, columns};
         });
         const filters = Array.from(document.querySelectorAll('.applied-filters dl > div'), function (filter) {
@@ -1108,7 +1117,7 @@ foreach ($a + $b as $id=>$unused) {
 <details class="panel md-guide" id="md-guide">
     <summary>Как считаются показатели</summary>
     <h3>Как считается просрочка</h3>
-    <p>День срока целиком доступен для работы. Считаем рабочие дни <strong>со следующей даты</strong> по дату завершения включительно. Для открытой задачи на вкладке «Контроль» считаем по сегодня. Время суток не влияет на результат.</p>
+    <p>День срока целиком доступен для работы. Считаем рабочие дни <strong>со следующей даты</strong> по дату завершения включительно. Для открытой задачи на вкладке «Мониторинг текущих задач» считаем по сегодня. Время суток не влияет на результат.</p>
     <p class="muted">Пример для срока в пятницу в 10:00, если суббота и воскресенье выходные, а понедельник и вторник рабочие.</p>
     <div class="guide-grid">
         <div><b>Пятница, 19:00</b><strong>В срок</strong>0 рабочих дней</div>
@@ -1117,9 +1126,9 @@ foreach ($a + $b as $id=>$unused) {
         <div><b>Вторник</b><strong>2 дня</strong>Понедельник и вторник</div>
     </div>
     <p>Календарь учитывает выходные, праздники и рабочие даты из настроек. При переносе срока расчёт идёт по текущему дедлайну.</p>
-    <p class="guide-example"><b>Выполнено в срок, %</b> = завершённые в срок ÷ все завершённые за период с дедлайном × 100. Если закрыли 12 задач, у двух срока не было, а восемь из остальных сдали вовремя, результат — 8 ÷ 10 × 100 = <b>80%</b>.</p>
+    <p class="guide-example"><b>Выполнено в срок, %</b> = завершённые в срок ÷ все завершённые за период с дедлайном × 100. Если закрыли 12 задач, у двух срока не было, а восемь из остальных сдали вовремя, на карточке будет <b>8 (80%)</b>.</p>
 
-    <h3>Что показывают карточки «Контроля»</h3>
+    <h3>Что показывают карточки вкладки «Мониторинг текущих задач»</h3>
     <p>Берём открытые задачи по выбранным фильтрам независимо от даты создания. Завершённые и отклонённые исключаем. В общем числе проблемных задач каждая учитывается один раз, но она может попасть сразу в несколько карточек. Складывать их значения нельзя.</p>
     <table>
         <thead><tr><th>Карточка</th><th>Какие задачи попадают в неё</th></tr></thead>
@@ -1165,8 +1174,8 @@ foreach ($a + $b as $id=>$unused) {
     <h3>Чем отличаются отчёты за период</h3>
     <p>В отчёт попадают задачи, созданные до конца периода, кроме завершённых до его начала. Статус и стадию определяем на конец периода или на момент обновления, если период ещё идёт. У каждой задачи и подзадачи свои группа, теги и инициатор. Все заполненные фильтры применяются одновременно.</p>
     <ul>
-        <li><b>Без движения.</b> В отчёте за период порог — больше <?= $staleDays ?> календарных дней, в «Контроле» — больше <?= $limits['idle'] ?> рабочих дней. Поэтому значения могут отличаться.</li>
-        <li><b>Возвраты.</b> Карточка за период считает события в выбранном диапазоне. «Контроль» считает открытые задачи с повторными возвратами.</li>
+        <li><b>Без движения.</b> В отчёте за период порог — больше <?= $staleDays ?> календарных дней, на вкладке «Мониторинг текущих задач» — больше <?= $limits['idle'] ?> рабочих дней. Поэтому значения могут отличаться.</li>
+        <li><b>Возвраты.</b> Карточка за период считает события в выбранном диапазоне. «Мониторинг текущих задач» считает открытые задачи с повторными возвратами.</li>
         <li><b>В работе, р.д.</b> Рабочие дни от начала задачи или её создания до завершения либо конца диапазона включительно. Воронка показывает календарную длительность статусов, включая интервалы после повторного открытия.</li>
         <li><b>Трудозатраты.</b> Часы, записанные за период. У исполнителей они относятся к сотруднику, который записал время. У инициаторов, подразделений и тегов — к задаче. Задача может учитываться у нескольких тегов или подразделений.</li>
     </ul>
