@@ -16,6 +16,15 @@ function marketingWorkingDays($start, $end, array $calendar)
     }
     return $count;
 }
+function marketingOverdueDays($deadline, $closed, array $calendar)
+{
+    if ($closed <= $deadline) { return 0; }
+    $first = (new DateTimeImmutable('@'.$deadline))
+        ->setTimezone(new DateTimeZone($calendar['timezone']))
+        ->setTime(0, 0)->modify('+1 day')->getTimestamp();
+    return $closed < $first ? 0 : marketingWorkingDays($first, $closed, $calendar);
+}
+
 function marketingFieldAt(array $task, $field, $cutoff)
 {
     $value = $task[$field === 'STATUS' ? 'status' : 'stage'];
@@ -175,7 +184,7 @@ function marketingReport(array $tasks, $from, $to, $now, $staleDays, array $cale
         if ($closedInPeriod) {
             ++$report['closed']; ++$report['employees'][$user]['done'];
             if ($task['deadline']) {
-                $onTime = $task['closed'] <= $task['deadline'];
+                $onTime = marketingOverdueDays($task['deadline'], $task['closed'], $calendar) === 0;
                 $report['deadlineTasks'][$id] = $onTime;
                 ++$report['withDeadline'];
                 $report['onTime'] += (int)$onTime;

@@ -53,4 +53,14 @@ checkDashboard($waiting['tasks'] === 2 && $waiting['statuses'][2] === 2, 'Merged
 checkDashboard(marketingStatusAt($tasks[261209], $mid) === 2, 'Historical waiting status');
 $timeline = marketingTaskTimeline($tasks[261209], 'STATUS', $end);
 checkDashboard($timeline['segments'] === [['state'=>2,'from'=>$start,'to'=>$end]], 'Merged waiting interval');
+$deadline = strtotime('2025-02-07 10:00 Europe/Moscow'); // Friday
+foreach (['2025-02-07 19:00'=>0, '2025-02-09 19:00'=>0, '2025-02-10 00:01'=>1, '2025-02-11 19:00'=>2] as $date=>$expected) {
+    checkDashboard(marketingOverdueDays($deadline, strtotime($date.' Europe/Moscow'), $config) === $expected, $date);
+}
+$calendar = $config;
+$calendar['holidays'][] = '2025-02-10';
+$closed = strtotime('2025-02-10 19:00 Europe/Moscow');
+checkDashboard(marketingOverdueDays($deadline, $closed, $calendar) === 0, 'Holiday');
+$calendar['working_dates'][] = '2025-02-08';
+checkDashboard(marketingOverdueDays($deadline, $closed, $calendar) === 1, 'Working Saturday');
 echo "OK\n";
