@@ -370,7 +370,7 @@ $renderBars = static function (array $rows, array $series, $vertical = false) us
                     if ($value !== null): ?>
                     <div class="md-measure md-series-<?= $index ?>" title="<?= $h($label . ' · ' . $fmt($value)) ?>">
                         <i style="--measure:<?= $value / $max * 100 ?>%"></i>
-                        <?php if (!$vertical): ?><span><?= $fmt($value) ?></span><?php endif ?>
+                        <span><?= $fmt($value) ?></span>
                     </div>
                     <?php endif; ++$index;
                 endforeach ?>
@@ -468,11 +468,11 @@ $renderTimeline = static function ($timeline, array $labels, $fallback) use ($h,
 .md .md-measure i{display:block;width:var(--measure);height:12px;background:var(--series);border-radius:3px}
 .md .md-legend{display:flex;flex-wrap:wrap;gap:8px 18px;margin-bottom:12px}
 .md .md-legend span::before{content:"";display:inline-block;width:10px;height:10px;background:var(--series);margin-right:5px;border-radius:2px}
-.md .md-chart-months{display:flex;gap:12px;overflow:auto;padding-bottom:6px}
-.md .md-chart-months .md-chart-row{display:flex;flex-direction:column-reverse;gap:5px;min-width:65px}
+.md .md-chart-months{display:flex;gap:16px;overflow:auto;padding:24px 0 6px}
+.md .md-chart-months .md-chart-row{display:flex;flex-direction:column-reverse;gap:5px;flex:none;min-width:65px;text-align:center}
 .md .md-chart-months .md-measures{display:flex;align-items:end;height:128px;border-bottom:1px solid #bcc9d8}
-.md .md-chart-months .md-measure{display:flex;align-items:end;width:16px;height:100%}
-.md .md-chart-months i{width:100%;height:var(--measure)}
+.md .md-chart-months .md-measure{display:flex;flex-direction:column-reverse;align-items:center;min-width:20px;height:100%;white-space:nowrap;font-size:12px;font-weight:600}
+.md .md-chart-months i{width:16px;flex:0 0 var(--measure)}
 .md .md-chart-months .md-chart-row>span{white-space:nowrap}
 .md .md-deadline-chart{display:flex;align-items:center;gap:18px;flex-wrap:wrap}
 .md .md-deadline-ring{display:grid;place-items:center;width:108px;aspect-ratio:1;border-radius:50%;background:conic-gradient(#11816c var(--on-time),#a66115 0)}
