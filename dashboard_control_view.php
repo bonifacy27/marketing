@@ -25,8 +25,6 @@ $personName = static function ($id) use ($name) { return $id ? $name($id) : 'Н�
 .md .watch .risk2{background:#ffe59a;color:#533c00}
 .md .watch .chip{display:inline-block;padding:3px 8px;border-radius:5px;margin:2px}
 .md .watch th{white-space:normal;line-height:1.3}
-.md .watch .heat td:not(:first-child){text-align:center;border:2px solid white;padding:5px}
-.md .watch .heat button.pick{color:inherit;width:100%;text-align:center;font-weight:bold}
 .md .watch .why{white-space:normal;min-width:190px}
 .md .watch-sides>div{min-width:0}
 .md .watch tr[hidden]{display:none}
@@ -34,7 +32,7 @@ $personName = static function ($id) use ($name) { return $id ? $name($id) : 'Н�
 </style>
 <div class="watch">
 <p><strong><?= count($control['issues']) ?> из <?= $control['open'] ?> открытых задач требуют внимания</strong> · Все даты создания, на <?= $today->format('d.m.Y H:i') ?> МСК</p>
-<table hidden data-sheet="Контроль">
+<table hidden data-sheet="Мониторинг текущих задач">
 <thead><tr><th>Показатель</th><th>Сейчас</th><th>Неделю назад, оценка</th></tr></thead>
 <tbody><?php foreach ($reasons as $key=>$label): ?>
 <tr><td><?= $h($label) ?></td><td><?= $key === 'returns' && !$available['history'] ? '—' : ($control['counts'][$key] ?? 0) ?></td>
@@ -52,13 +50,8 @@ $personName = static function ($id) use ($name) { return $id ? $name($id) : 'Н�
 </button>
 <?php endforeach ?>
 </div>
-<p class="muted">Нажмите на показатель, имя или число в тепловой карте, чтобы открыть задачи. Изменение за неделю приблизительное. Используются доступная история, текущие сроки и назначения.</p>
+<p class="muted">Нажмите на карточку или имя, чтобы открыть задачи. Изменение за неделю приблизительное. <a href="#md-guide" id="md-guide-link">Как считаются показатели</a></p>
 <?php if ($control['unknown']): ?><p class="notice">Для <?= $control['unknown'] ?> задач не установлено начало статуса. Для них длительность статуса не учитывается.</p><?php endif ?>
-<details><summary>Как определяется риск</summary>
-<p>Считаем рабочие дни. Просрочка даёт 10 баллов, свыше 3 дней — 20, свыше <?= $limits['critical'] ?> — 30. До срока осталось не более <?= $limits['soon'] ?> дней — 10, без срока — 5. Без движения свыше <?= $limits['idle'] ?> дней — 20, свыше <?= $limits['long_idle'] ?> — 30.</p>
-<p>Ожидание выполнения свыше <?= $limits['waiting'] ?> дней, контроля свыше <?= $limits['review'] ?> или выполнение свыше <?= $limits['long'] ?> дают по 15. От <?= $limits['returns'] ?> возвратов — по 5 баллов за возврат, максимум 20. Один возврат и высокая важность добавляют 5 и 10 баллов при наличии других признаков.</p>
-<p>Критические задачи имеют просрочку, длительное отсутствие движения, повторные возвраты или от 50 баллов. Остальные требуют внимания от 10 баллов. Ниже 10 — потенциальные проблемы. При отсутствии перехода в ожидание используем дату создания, для выполнения — дату старта.</p>
-</details>
 <?php if ($control['issues']): ?>
 <h3>Проблемные задачи по исполнителям</h3>
 <?php foreach ($levels as $i=>$label): ?><span class="chip risk<?= $i ?>"><?= $label ?></span><?php endforeach ?>
@@ -100,24 +93,6 @@ $personName = static function ($id) use ($name) { return $id ? $name($id) : 'Н�
 </tbody></table></div>
 <p class="muted">В Excel выгружаются все проблемные задачи по основным фильтрам.</p>
 </div>
-<h3>Тепловая карта исполнителей</h3>
-<p class="muted">Одна задача может попасть в несколько столбцов. Цвет отражает долю от всех открытых задач исполнителя.</p>
-<div class="scroll"><table class="heat" data-sheet="Тепловая карта">
-<thead><tr><th>Исполнитель</th><?php foreach ($reasons as $label): ?><th><?= $h($label) ?></th><?php endforeach ?></tr></thead>
-<tbody>
-<?php foreach ($control['people'] as $uid=>$person): ?>
-<tr><td><?= $h($personName($uid)) ?></td>
-<?php foreach ($reasons as $key=>$label):
-    $count = $person['counts'][$key] ?? 0;
-    $share = $count/$person['open'];
-?>
-<td style="background:<?= !$count ? '#f2f6f9' : ($share>=0.3 ? '#ffbfc1' : ($share>=0.15 ? '#ffdbad' : '#fff1c4')) ?>">
-<?php if (!$available['history'] && $key==='returns'): ?>—<?php else: ?>
-<button class="pick" data-filter="user-<?= $uid ?> <?= $key ?>" data-title="<?= $h($personName($uid).' · '.$label) ?>"><?= $count ?></button>
-<?php endif ?></td>
-<?php endforeach ?></tr>
-<?php endforeach ?>
-</tbody></table></div>
 <h3>От кого ожидается следующий шаг</h3>
 <p class="muted">Оценка по текущему статусу для просроченных, неподвижных и затянувшихся задач. На контроле указан инициатор, в ожидании и выполнении — исполнитель. Отложенные задачи не распределяются. Время в статусе усредняется по известным интервалам, просрочка — по просроченным задачам.</p>
 <div class="watch-sides">
@@ -143,6 +118,9 @@ $personName = static function ($id) use ($name) { return $id ? $name($id) : 'Н�
 </div>
 <script>
 (function () {
+    document.getElementById('md-guide-link').addEventListener('click', () => {
+        document.getElementById('md-guide').open = true;
+    });
     const list = document.getElementById('risk-list');
     if (!list) return;
     const rows = list.querySelectorAll('tr[data-tokens]');
