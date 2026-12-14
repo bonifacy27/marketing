@@ -26,9 +26,14 @@ function marketingFieldAt(array $task, $field, $cutoff)
     return $value;
 }
 
+function marketingDashboardStatus($status)
+{
+    return (int)$status === 1 ? 2 : (int)$status;
+}
+
 function marketingStatusAt(array $task, $cutoff)
 {
-    $status = marketingFieldAt($task, 'STATUS', $cutoff);
+    $status = marketingDashboardStatus(marketingFieldAt($task, 'STATUS', $cutoff));
     // Older records may have a completion date but no corresponding status event.
     if ($status === 5 && $task['closed'] && $task['closed'] >= $cutoff) {
         foreach (array_reverse($task['logs']) as $log) {
@@ -79,6 +84,21 @@ function marketingTaskTimeline(array $task, $field, $cutoff, $defaultStage = nul
         // The next event can confirm state in an interval ending before the event.
         $expected = marketingFieldAt($task, $field, $end + (int)($completion !== null));
         $segments[] = ['state'=>$state === $expected ? $state : null, 'from'=>$cursor, 'to'=>$end];
+    }
+    if ($field === 'STATUS') {
+        $merged = [];
+        foreach ($segments as $segment) {
+            if ($segment['state'] !== null) {
+                $segment['state'] = marketingDashboardStatus($segment['state']);
+            }
+            $last = count($merged) - 1;
+            if ($last >= 0 && $segment['state'] === 2 && $merged[$last]['state'] === 2) {
+                $merged[$last]['to'] = $segment['to'];
+            } else {
+                $merged[] = $segment;
+            }
+        }
+        $segments = $merged;
     }
     if ($field === 'STAGE_ID' && $defaultStage !== null) {
         foreach ($segments as &$segment) {

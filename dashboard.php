@@ -67,12 +67,12 @@ $selectedEmployees = $positiveIds(array_merge($readMultiple('employees'), [$get(
 $selectedDepartments = $positiveIds($readMultiple('departments'));
 $departmentPickerAvailable = Loader::includeModule('intranet');
 $statusNames = [
-    1=>'Новая', 2=>'Ждёт выполнения', 3=>'Выполняется', 4=>'Ждёт контроля',
+    2=>'Ждёт выполнения', 3=>'Выполняется', 4=>'Ждёт контроля',
     5=>'Завершена', 6=>'Отложена', 7=>'Отклонена',
 ];
 $presets = is_callable([TaskFilter::class, 'getPresets']) ? TaskFilter::getPresets() : [];
 $presetStatuses = $presets['filter_tasks_in_progress']['fields']['STATUS'] ?? [];
-$inProgressStatuses = array_values(array_intersect(array_keys($statusNames), (array)$presetStatuses));
+$inProgressStatuses = array_values(array_intersect(array_keys($statusNames), array_map('marketingDashboardStatus', (array)$presetStatuses)));
 $inProgressStatuses = $inProgressStatuses ?: [2, 3, 4, 6];
 $inProgressLabel = 'В работе (пресет)';
 $statusOptions = ['in_progress'=>$inProgressLabel] + $statusNames;
@@ -219,7 +219,11 @@ $departmentName = static function ($id) use ($departmentNames) {
 $selectedTags = array_values(array_filter($readMultiple('tags'), static function ($tag) use ($tagOptions) {
     return isset($tagOptions[$tag]);
 }));
-$selectedStatusOptions = array_values(array_filter($readMultiple('statuses'), static function ($value) use ($statusOptions) {
+// Preserve saved links to the former separate status 1.
+$requestedStatuses = array_unique(array_map(static function ($value) {
+    return $value === '1' ? '2' : $value;
+}, $readMultiple('statuses')));
+$selectedStatusOptions = array_values(array_filter($requestedStatuses, static function ($value) use ($statusOptions) {
     return isset($statusOptions[$value]);
 }));
 $selectedStatuses = [];

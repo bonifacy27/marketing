@@ -46,4 +46,11 @@ checkDashboard(count($a['stale']) === 2 && $a['returns'] === 1 && !$b['returns']
 foreach (['employees'=>10,'initiators'=>11,'departments'=>12,'tags'=>'Test'] as $key=>$id) {
     checkDashboard($a[$key][$id]['status_3'] === 1 && $b[$key][$id]['status_4'] === 1, $key);
 }
+$tasks[300000]['status'] = 1;
+$tasks[261209]['logs'][] = ['field'=>'STATUS', 'at'=>$mid, 'from'=>1, 'to'=>2];
+$waiting = marketingReport($tasks, $mid, $end, $end, 7, $config, [], ['history'=>true], [2]);
+checkDashboard($waiting['tasks'] === 2 && $waiting['statuses'][2] === 2, 'Merged waiting filter');
+checkDashboard(marketingStatusAt($tasks[261209], $mid) === 2, 'Historical waiting status');
+$timeline = marketingTaskTimeline($tasks[261209], 'STATUS', $end);
+checkDashboard($timeline['segments'] === [['state'=>2,'from'=>$start,'to'=>$end]], 'Merged waiting interval');
 echo "OK\n";
