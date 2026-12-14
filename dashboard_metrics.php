@@ -149,6 +149,13 @@ function marketingMonthlyActivity(array $tasks, DateTimeImmutable $from, DateTim
     return $months;
 }
 
+function marketingIsReturn(array $log, array $stageMap)
+{
+    $returned = $log['field'] === 'STATUS' && in_array((int)$log['from'],[4,5],true) && in_array((int)$log['to'],[1,2,3],true);
+    if ($log['field'] === 'STAGE_ID') { $returned = ($stageMap[(int)$log['from']] ?? '') === 'review' && ($stageMap[(int)$log['to']] ?? '') === 'work'; }
+    return $returned;
+}
+
 function marketingReport(array $tasks, $from, $to, $now, $staleDays, array $calendar, array $stageMap, array $availability, array $statuses = [], array $stages = [], $defaultStage = null, ?array $creatorIds = null, array $userDepartments = [])
 {
     $cutoff = min($to, $now + 1);
@@ -195,8 +202,7 @@ function marketingReport(array $tasks, $from, $to, $now, $staleDays, array $cale
         foreach ($task['logs'] as $log) {
             if ($log['at'] < $cutoff) { $lastActivity = max($lastActivity, $log['at']); }
             if ($log['at'] < $from || $log['at'] >= $cutoff) { continue; }
-            $returned = $log['field'] === 'STATUS' && in_array((int)$log['from'],[4,5],true) && in_array((int)$log['to'],[1,2,3],true);
-            if ($log['field'] === 'STAGE_ID') { $returned = ($stageMap[(int)$log['from']] ?? '') === 'review' && ($stageMap[(int)$log['to']] ?? '') === 'work'; }
+            $returned = marketingIsReturn($log, $stageMap);
             // A simultaneous STATUS + STAGE_ID change counts as one return.
             if ($returned && !isset($returnTimes[$id][$log['at']])) {
                 $returnTimes[$id][$log['at']] = true; ++$report['returns']; ++$report['taskReturns'][$id]; ++$row['returns']; ++$report['employees'][$user]['returns'];

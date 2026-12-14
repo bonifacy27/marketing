@@ -107,7 +107,7 @@ try {
     };
     $fetchTaskDetails = static function (array $ids) {
         return TaskTable::getList([
-            'select' => ['ID','STATUS','CREATED_DATE','CHANGED_DATE','ACTIVITY_DATE','CLOSED_DATE','DEADLINE','DATE_START'],
+            'select' => ['ID','STATUS','PRIORITY','CREATED_DATE','CHANGED_DATE','ACTIVITY_DATE','CLOSED_DATE','DEADLINE','DATE_START'],
             'filter' => ['@ID' => $ids],
         ])->fetchAll();
     };
@@ -119,7 +119,7 @@ try {
 $tasks = [];
 foreach ($nativeRows as $row) {
     $id = (int)$row['ID'];
-    $tasks[$id] = ['id'=>$id,'group'=>(int)($row['GROUP_ID'] ?? $groupId),'title'=>(string)$row['TITLE'],'status'=>(int)$row['STATUS'],'stage'=>(int)($row['STAGE_ID'] ?? 0), 'responsible'=>(int)$row['RESPONSIBLE_ID'],'creator'=>(int)$row['CREATED_BY'],
+    $tasks[$id] = ['id'=>$id,'priority'=>(int)($row['PRIORITY'] ?? 1),'group'=>(int)($row['GROUP_ID'] ?? $groupId),'title'=>(string)$row['TITLE'],'status'=>(int)$row['STATUS'],'stage'=>(int)($row['STAGE_ID'] ?? 0), 'responsible'=>(int)$row['RESPONSIBLE_ID'],'creator'=>(int)$row['CREATED_BY'],
         'created'=>$timestamp($row['CREATED_DATE']), 'changed'=>$timestamp($row['ACTIVITY_DATE'] ?? $row['CHANGED_DATE']), 'closed'=>$timestamp($row['CLOSED_DATE']), 'deadline'=>$timestamp($row['DEADLINE']), 'start'=>$timestamp($row['DATE_START']), 'accomplices'=>[], 'tags'=>[], 'logs'=>[], 'elapsed'=>[]];
 }
 $connection = \Bitrix\Main\Application::getConnection();
@@ -257,16 +257,39 @@ foreach ($reportTasks as &$task) {
     $task['included'] = (!$selectedTags || array_intersect($selectedTags, $task['tags']));
 }
 unset($task);
-$current = marketingReport($reportTasks,$fromDate->getTimestamp(),$toDate->getTimestamp(),$now,$staleDays,$config,$stageMap,$available,$selectedStatuses,$selectedStages,$defaultStage,$creatorIds,$userDepartments);
-$comparison = marketingReport($reportTasks,$comparisonFrom->getTimestamp(),$comparisonTo->getTimestamp(),$now,$staleDays,$config,$stageMap,$available,$selectedStatuses,$selectedStages,$defaultStage,$creatorIds,$userDepartments);
-uasort($current['rows'], static function ($a, $b) {
-    return strcmp($a['title'], $b['title']);
-});
-ksort($current['tags'], SORT_NATURAL | SORT_FLAG_CASE);
+$tabs = [
+    'control' => 'Контроль',
+    'monthly' => 'Динамика',
+    'tasks' => 'Задачи',
+    'employees' => 'Исполнители',
+    'initiators' => 'Инициаторы',
+    'departments' => 'Подразделения',
+    'tags' => 'Теги',
+    'stale' => 'Без движения',
+    'returns' => 'Возвраты',
+    'deadlines' => 'Сроки',
+    'hours' => 'Трудозатраты',
+    'comparison' => 'Сравнение периодов',
+];
+$requestedTab = $get('tab');
+$tab = isset($tabs[$requestedTab]) ? $requestedTab : ($showComparison ? 'comparison' : 'control');
+if ($tab === 'control') {
+    require_once __DIR__.'/dashboard_control.php';
+    $config['control'] = ($config['control'] ?? []) + MARKETING_CONTROL_DEFAULTS;
+    $control = marketingControl($reportTasks,$now,$config,$stageMap,$available['history'],$selectedStatuses,$selectedStages,$defaultStage,$creatorIds);
+    $previous = $available['history'] ? marketingControl($reportTasks,$today->modify('-7 days')->getTimestamp(),$config,$stageMap,true,$selectedStatuses,$selectedStages,$defaultStage,$creatorIds)['counts'] : null;
+} else {
+    $current = marketingReport($reportTasks,$fromDate->getTimestamp(),$toDate->getTimestamp(),$now,$staleDays,$config,$stageMap,$available,$selectedStatuses,$selectedStages,$defaultStage,$creatorIds,$userDepartments);
+    $comparison = marketingReport($reportTasks,$comparisonFrom->getTimestamp(),$comparisonTo->getTimestamp(),$now,$staleDays,$config,$stageMap,$available,$selectedStatuses,$selectedStages,$defaultStage,$creatorIds,$userDepartments);
+    uasort($current['rows'], static function ($a, $b) {
+        return strcmp($a['title'], $b['title']);
+    });
+    ksort($current['tags'], SORT_NATURAL | SORT_FLAG_CASE);
+}
 $cutoff = min($toDate->getTimestamp(), $now + 1);
 $fmt=static function($number) { return $number===null ? 'Нет данных' : number_format($number, is_float($number)?1:0, ',', ' '); };
 $statusLabels = $statusNames;
-if ($current['statuses'][0] || $comparison['statuses'][0]) { $statusLabels[0] = 'Статус неизвестен'; }
+if ($tab === 'control' || $current['statuses'][0] || $comparison['statuses'][0]) { $statusLabels[0] = 'Статус неизвестен'; }
 $statusSeries = [];
 foreach ($statusLabels as $code=>$label) { $statusSeries['status_'.$code] = $label; }
 $metrics = ['tasks'=>'Задачи'] + $statusSeries + [
@@ -303,21 +326,6 @@ $comparisonFilters = [
     'stages' => $selectedStages,
     'comparison' => '1',
 ];
-$tabs = [
-    'monthly' => 'Динамика',
-    'tasks' => 'Задачи',
-    'employees' => 'Исполнители',
-    'initiators' => 'Инициаторы',
-    'departments' => 'Подразделения',
-    'tags' => 'Теги',
-    'stale' => 'Без движения',
-    'returns' => 'Возвраты',
-    'deadlines' => 'Сроки',
-    'hours' => 'Трудозатраты',
-    'comparison' => 'Сравнение периодов',
-];
-$requestedTab = $get('tab');
-$tab = isset($tabs[$requestedTab]) ? $requestedTab : ($showComparison ? 'comparison' : 'monthly');
 $navigationFilters = $comparisonFilters;
 unset($navigationFilters['comparison']);
 if ($customComparison) {
@@ -335,7 +343,7 @@ $groups = [
     'tags' => ['Тег', 'Задачи с тегом', 'strval'],
 ];
 $comparisonFilters['tab'] = 'comparison';
-$cards = [
+$cards = $tab === 'control' ? [] : [
     ['Задачи', $current['tasks'], 'tasks'],
     ['Выполнено в срок, %', $current['percent'], 'deadlines'],
     ['Возвраты', $available['history'] ? $current['returns'] : null, 'returns'],
@@ -392,7 +400,8 @@ $appliedFilters = [
     'Статусы' => (in_array('in_progress', $selectedStatusOptions, true) ? $inProgressLabel . ' · ' : '') . ($selectedStatuses ? implode(', ', array_map(static function ($id) use ($statusNames) { return $statusNames[$id]; }, $selectedStatuses)) : 'Все статусы'),
     'Стадии канбана' => $selectedStages ? implode(', ', array_map(static function ($id) use ($stageNames) { return $stageNames[$id]; }, $selectedStages)) : 'Все стадии',
 ];
-$statusChart = static function () use ($current, $statusLabels, $renderBars) {
+if ($tab === 'control') { $appliedFilters['Период'] = 'На '.$today->format('d.m.Y H:i'); }
+$statusChart = static function () use (&$current, $statusLabels, $renderBars) {
     $chart = [];
     foreach ($statusLabels as $code=>$label) {
         $chart[] = ['label'=>$label, 'values'=>['count'=>$current['statuses'][$code]]];
@@ -483,6 +492,9 @@ $renderTimeline = static function ($timeline, array $labels, $fallback) use ($h,
 </style>
 <div class="md">
 <h1>Маркетинг · задачи</h1><p class="muted"><?= $h($today->format('d.m.Y H:i')) ?> МСК · Все задачи группы · выборка от лица администратора</p>
+<?php if ($tab === 'control'): ?>
+<details class="panel"><summary>Фильтры · <?= $h($groupNames[$groupId]) ?> · <?= count($selectedEmployees)+count($selectedDepartments)+count($selectedTags)+count($selectedStages)+count($selectedStatusOptions) ?> выбрано</summary>
+<?php endif ?>
 <form class="panel filters" method="get">
     <input type="hidden" name="tab" value="<?= $h($tab) ?>">
 
@@ -497,8 +509,10 @@ $renderTimeline = static function ($timeline, array $labels, $fallback) use ($h,
     <?php endforeach ?>
     </select>
 </label>
+<?php if ($tab !== 'control'): ?>
 <label>С<input type="date" name="from" required value="<?= $h($fromDate->format('Y-m-d')) ?>"></label>
 <label>По<input type="date" name="to" required value="<?= $h($endDate->format('Y-m-d')) ?>"></label>
+<?php endif ?>
 <?php foreach ([
     ['employees', 'user', 'Инициаторы', 'Все сотрудники', $selectedEmployees, true],
     ['departments', 'department', 'Подразделения', 'Выбрать подразделения', $selectedDepartments, $departmentPickerAvailable],
@@ -547,6 +561,7 @@ $renderTimeline = static function ($timeline, array $labels, $fallback) use ($h,
         <?php endforeach ?>
     </dl>
 </section>
+<?php if ($tab === 'control'): ?></details><?php endif ?>
 <script>
 BX.ready(function () {
     const groupSelect = document.getElementById('md-group');
@@ -664,14 +679,14 @@ BX.ready(function () {
 <?php if (!$available['history']): ?><div class="notice">История изменений недоступна: возвраты и исторические статусы не рассчитываются достоверно. Сравнение числа задач и часов доступно; исторические воронки и состояние задач недоступны.</div><?php endif ?>
 <?php if (!$available['elapsed']): ?><div class="notice">Учёт времени недоступен. Трудозатраты не заменяются длительностью задачи.</div><?php endif ?>
 <?php if (!$tasks): ?><div class="notice">В группе нет задач.</div><?php endif ?>
-<div class="cards">
+<?php if ($cards): ?><div class="cards">
 <?php foreach ($cards as [$label, $value, $target]): ?>
     <a class="card card-link" href="<?= $h($tabUrl($target)) ?>">
         <div class="muted"><?= $h($label) ?></div>
         <div class="value"><?= is_string($value) ? $h($value) : $fmt($value) ?></div>
     </a>
 <?php endforeach ?>
-</div>
+</div><?php endif ?>
 <nav class="report-tabs" aria-label="Разделы отчёта">
 <?php foreach ($tabs as $id => $title): ?>
     <a href="<?= $h($tabUrl($id)) ?>" <?= $id === $tab ? 'aria-current="page"' : '' ?>><?= $h($title) ?></a>
@@ -682,7 +697,9 @@ BX.ready(function () {
     <h2 id="md-tab-title"><?= $h($tabs[$tab]) ?></h2>
     <button type="button" id="md-export" hidden>Экспорт в Excel</button>
 </div>
-<?php if ($tab === 'monthly'): ?>
+<?php if ($tab === 'control'): ?>
+    <?php require __DIR__.'/dashboard_control_view.php'; ?>
+<?php elseif ($tab === 'monthly'): ?>
     <?php
     $months = marketingMonthlyActivity($reportTasks, $fromDate, $toDate, $now, $selectedStatuses, $selectedStages, $defaultStage, $creatorIds, $available['history']);
     $monthSeries = ['created'=>'Создано', 'closed'=>'Завершено', 'waiting'=>'Ждут выполнения'];
@@ -1041,6 +1058,7 @@ foreach ($a + $b as $id=>$unused) {
                 const cells = Array.from(tr.cells);
                 return row([cell(tr.parentElement.tagName === 'THEAD' ? 'Проект' : panel.dataset.project)]
                     .concat(cells.map(function (td, i) {
+                        if (td.dataset.exportValue) { return cell(td.dataset.exportValue); }
                         const timeline = td.querySelector('details.timeline');
                         if (timeline) {
                             const lines = Array.from(timeline.querySelectorAll('summary, li'), function (part) {
