@@ -53,4 +53,41 @@ checkDashboard($waiting['tasks'] === 2 && $waiting['statuses'][2] === 2, 'Merged
 checkDashboard(marketingStatusAt($tasks[261209], $mid) === 2, 'Historical waiting status');
 $timeline = marketingTaskTimeline($tasks[261209], 'STATUS', $end);
 checkDashboard($timeline['segments'] === [['state'=>2,'from'=>$start,'to'=>$end]], 'Merged waiting interval');
+$deadline = strtotime('2025-02-07 10:00 Europe/Moscow'); // Friday
+foreach (['2025-02-07 19:00'=>0, '2025-02-09 19:00'=>0, '2025-02-10 00:01'=>1, '2025-02-11 19:00'=>2] as $date=>$expected) {
+    checkDashboard(marketingOverdueDays($deadline, strtotime($date.' Europe/Moscow'), $config) === $expected, $date);
+}
+$calendar = $config;
+$calendar['holidays'][] = '2025-02-10';
+$closed = strtotime('2025-02-10 19:00 Europe/Moscow');
+checkDashboard(marketingOverdueDays($deadline, $closed, $calendar) === 0, 'Holiday');
+$calendar['working_dates'][] = '2025-02-08';
+checkDashboard(marketingOverdueDays($deadline, $closed, $calendar) === 1, 'Working Saturday');
+
+require dirname(__DIR__, 2).'/dashboard_control.php';
+$open = $tasks[261209];
+$open['created'] = $start;
+$open['logs'] = [];
+$open['status'] = 3;
+$open['deadline'] = $mid;
+$review = $open;
+$review['status'] = 4;
+$review['logs'] = [['at'=>$mid,'field'=>'STATUS','from'=>3,'to'=>4]];
+$done = $open;
+$done['status'] = 5;
+$ignored = $open;
+$ignored['included'] = false;
+$open['logs'] = [
+    ['at'=>$mid,'field'=>'STATUS','from'=>4,'to'=>3],
+    ['at'=>$mid,'field'=>'STAGE_ID','from'=>7,'to'=>8],
+    ['at'=>$mid+1,'field'=>'STATUS','from'=>4,'to'=>3],
+];
+$watch = marketingControl([$open,$review,$done,$ignored],$end,$config,[7=>'review',8=>'work'],true,[],[],null,null);
+checkDashboard($watch['open'] === 2 && $watch['counts']['late'] === 2, 'Open tasks only');
+checkDashboard($watch['counts']['review'] === 1 && $watch['issues'][0]['returns'] === 2, 'Review and unique returns');
+checkDashboard(array_sum($watch['people'][10]['levels']) === 2 && $watch['counts']['idle'] === 2, 'Unique chart counts');
+checkDashboard(count($watch['sides']['worker'][10]) === 1 && count($watch['sides']['reviewer'][11]) === 1, 'Separate sides');
+$review['logs'] = [];
+$watch = marketingControl([$review],$end,$config,[],false,[],[],null,null);
+checkDashboard($watch['unknown'] === 1 && !isset($watch['counts']['review']) && $watch['issues'][0]['returns'] === null, 'Missing history');
 echo "OK\n";

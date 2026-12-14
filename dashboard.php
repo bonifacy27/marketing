@@ -107,7 +107,7 @@ try {
     };
     $fetchTaskDetails = static function (array $ids) {
         return TaskTable::getList([
-            'select' => ['ID','STATUS','CREATED_DATE','CHANGED_DATE','ACTIVITY_DATE','CLOSED_DATE','DEADLINE','DATE_START'],
+            'select' => ['ID','STATUS','PRIORITY','CREATED_DATE','CHANGED_DATE','ACTIVITY_DATE','CLOSED_DATE','DEADLINE','DATE_START'],
             'filter' => ['@ID' => $ids],
         ])->fetchAll();
     };
@@ -119,7 +119,7 @@ try {
 $tasks = [];
 foreach ($nativeRows as $row) {
     $id = (int)$row['ID'];
-    $tasks[$id] = ['id'=>$id,'group'=>(int)($row['GROUP_ID'] ?? $groupId),'title'=>(string)$row['TITLE'],'status'=>(int)$row['STATUS'],'stage'=>(int)($row['STAGE_ID'] ?? 0), 'responsible'=>(int)$row['RESPONSIBLE_ID'],'creator'=>(int)$row['CREATED_BY'],
+    $tasks[$id] = ['id'=>$id,'priority'=>(int)($row['PRIORITY'] ?? 1),'group'=>(int)($row['GROUP_ID'] ?? $groupId),'title'=>(string)$row['TITLE'],'status'=>(int)$row['STATUS'],'stage'=>(int)($row['STAGE_ID'] ?? 0), 'responsible'=>(int)$row['RESPONSIBLE_ID'],'creator'=>(int)$row['CREATED_BY'],
         'created'=>$timestamp($row['CREATED_DATE']), 'changed'=>$timestamp($row['ACTIVITY_DATE'] ?? $row['CHANGED_DATE']), 'closed'=>$timestamp($row['CLOSED_DATE']), 'deadline'=>$timestamp($row['DEADLINE']), 'start'=>$timestamp($row['DATE_START']), 'accomplices'=>[], 'tags'=>[], 'logs'=>[], 'elapsed'=>[]];
 }
 $connection = \Bitrix\Main\Application::getConnection();
@@ -257,16 +257,39 @@ foreach ($reportTasks as &$task) {
     $task['included'] = (!$selectedTags || array_intersect($selectedTags, $task['tags']));
 }
 unset($task);
-$current = marketingReport($reportTasks,$fromDate->getTimestamp(),$toDate->getTimestamp(),$now,$staleDays,$config,$stageMap,$available,$selectedStatuses,$selectedStages,$defaultStage,$creatorIds,$userDepartments);
-$comparison = marketingReport($reportTasks,$comparisonFrom->getTimestamp(),$comparisonTo->getTimestamp(),$now,$staleDays,$config,$stageMap,$available,$selectedStatuses,$selectedStages,$defaultStage,$creatorIds,$userDepartments);
-uasort($current['rows'], static function ($a, $b) {
-    return strcmp($a['title'], $b['title']);
-});
-ksort($current['tags'], SORT_NATURAL | SORT_FLAG_CASE);
+$tabs = [
+    'control' => 'Контроль',
+    'monthly' => 'Динамика',
+    'tasks' => 'Задачи',
+    'employees' => 'Исполнители',
+    'initiators' => 'Инициаторы',
+    'departments' => 'Подразделения',
+    'tags' => 'Теги',
+    'stale' => 'Без движения',
+    'returns' => 'Возвраты',
+    'deadlines' => 'Сроки',
+    'hours' => 'Трудозатраты',
+    'comparison' => 'Сравнение периодов',
+];
+$requestedTab = $get('tab');
+$tab = isset($tabs[$requestedTab]) ? $requestedTab : ($showComparison ? 'comparison' : 'control');
+if ($tab === 'control') {
+    require_once __DIR__.'/dashboard_control.php';
+    $config['control'] = ($config['control'] ?? []) + MARKETING_CONTROL_DEFAULTS;
+    $control = marketingControl($reportTasks,$now,$config,$stageMap,$available['history'],$selectedStatuses,$selectedStages,$defaultStage,$creatorIds);
+    $previous = $available['history'] ? marketingControl($reportTasks,$today->modify('-7 days')->getTimestamp(),$config,$stageMap,true,$selectedStatuses,$selectedStages,$defaultStage,$creatorIds)['counts'] : null;
+} else {
+    $current = marketingReport($reportTasks,$fromDate->getTimestamp(),$toDate->getTimestamp(),$now,$staleDays,$config,$stageMap,$available,$selectedStatuses,$selectedStages,$defaultStage,$creatorIds,$userDepartments);
+    $comparison = marketingReport($reportTasks,$comparisonFrom->getTimestamp(),$comparisonTo->getTimestamp(),$now,$staleDays,$config,$stageMap,$available,$selectedStatuses,$selectedStages,$defaultStage,$creatorIds,$userDepartments);
+    uasort($current['rows'], static function ($a, $b) {
+        return strcmp($a['title'], $b['title']);
+    });
+    ksort($current['tags'], SORT_NATURAL | SORT_FLAG_CASE);
+}
 $cutoff = min($toDate->getTimestamp(), $now + 1);
 $fmt=static function($number) { return $number===null ? 'Нет данных' : number_format($number, is_float($number)?1:0, ',', ' '); };
 $statusLabels = $statusNames;
-if ($current['statuses'][0] || $comparison['statuses'][0]) { $statusLabels[0] = 'Статус неизвестен'; }
+if ($tab === 'control' || $current['statuses'][0] || $comparison['statuses'][0]) { $statusLabels[0] = 'Статус неизвестен'; }
 $statusSeries = [];
 foreach ($statusLabels as $code=>$label) { $statusSeries['status_'.$code] = $label; }
 $metrics = ['tasks'=>'Задачи'] + $statusSeries + [
@@ -303,21 +326,6 @@ $comparisonFilters = [
     'stages' => $selectedStages,
     'comparison' => '1',
 ];
-$tabs = [
-    'monthly' => 'Динамика',
-    'tasks' => 'Задачи',
-    'employees' => 'Исполнители',
-    'initiators' => 'Инициаторы',
-    'departments' => 'Подразделения',
-    'tags' => 'Теги',
-    'stale' => 'Без движения',
-    'returns' => 'Возвраты',
-    'deadlines' => 'Сроки',
-    'hours' => 'Трудозатраты',
-    'comparison' => 'Сравнение периодов',
-];
-$requestedTab = $get('tab');
-$tab = isset($tabs[$requestedTab]) ? $requestedTab : ($showComparison ? 'comparison' : 'monthly');
 $navigationFilters = $comparisonFilters;
 unset($navigationFilters['comparison']);
 if ($customComparison) {
@@ -335,7 +343,7 @@ $groups = [
     'tags' => ['Тег', 'Задачи с тегом', 'strval'],
 ];
 $comparisonFilters['tab'] = 'comparison';
-$cards = [
+$cards = $tab === 'control' ? [] : [
     ['Задачи', $current['tasks'], 'tasks'],
     ['Выполнено в срок, %', $current['percent'], 'deadlines'],
     ['Возвраты', $available['history'] ? $current['returns'] : null, 'returns'],
@@ -370,7 +378,7 @@ $renderBars = static function (array $rows, array $series, $vertical = false) us
                     if ($value !== null): ?>
                     <div class="md-measure md-series-<?= $index ?>" title="<?= $h($label . ' · ' . $fmt($value)) ?>">
                         <i style="--measure:<?= $value / $max * 100 ?>%"></i>
-                        <?php if (!$vertical): ?><span><?= $fmt($value) ?></span><?php endif ?>
+                        <span><?= $fmt($value) ?></span>
                     </div>
                     <?php endif; ++$index;
                 endforeach ?>
@@ -392,13 +400,13 @@ $appliedFilters = [
     'Статусы' => (in_array('in_progress', $selectedStatusOptions, true) ? $inProgressLabel . ' · ' : '') . ($selectedStatuses ? implode(', ', array_map(static function ($id) use ($statusNames) { return $statusNames[$id]; }, $selectedStatuses)) : 'Все статусы'),
     'Стадии канбана' => $selectedStages ? implode(', ', array_map(static function ($id) use ($stageNames) { return $stageNames[$id]; }, $selectedStages)) : 'Все стадии',
 ];
-$statusChart = static function () use ($current, $statusLabels, $renderBars) {
+if ($tab === 'control') { $appliedFilters['Период'] = 'На '.$today->format('d.m.Y H:i'); }
+$statusChart = static function () use (&$current, $statusLabels, $renderBars) {
     $chart = [];
     foreach ($statusLabels as $code=>$label) {
         $chart[] = ['label'=>$label, 'values'=>['count'=>$current['statuses'][$code]]];
     }
     $renderBars($chart, ['count'=>'Задачи']);
-    return $chart;
 };
 $renderTimeline = static function ($timeline, array $labels, $fallback) use ($h, $zone) {
     if ($timeline === null) {
@@ -426,7 +434,9 @@ $renderTimeline = static function ($timeline, array $labels, $fallback) use ($h,
 };
 ?>
 <style>
-.md .md-screen-reader{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.md [data-tab="tasks"] th{white-space:normal;line-height:1.25}
+.md [data-tab="tasks"] td.wrap{min-width:145px;overflow-wrap:anywhere}
+.md [data-tab="tasks"] td:nth-child(2){min-width:220px}
 .md{font:14px/1.5 Arial,sans-serif;color:#172a45;max-width:1600px;margin:auto}.md *{box-sizing:border-box}.md h1{font-size:27px;margin:0}.md h2{font-size:19px;margin:0 0 16px}.md .muted{color:#65748b}.md .panel{background:#fff;border:1px solid #dfe6ee;border-radius:12px;padding:22px;margin:18px 0}.md .filters{display:flex;flex-wrap:wrap;gap:14px;align-items:end}.md label{display:flex;flex-direction:column;gap:5px}.md input,.md select,.md button{padding:9px;border:1px solid #bcc9d8;border-radius:6px;font:inherit;max-width:250px}.md button{background:#1565cf;color:white;cursor:pointer}.md .cards{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}.md .card{background:#f4f8ff;border:1px solid #dde8fa;border-radius:10px;padding:18px}.md .value{font-size:29px;font-weight:bold}.md summary{cursor:pointer;font-size:19px;font-weight:bold}.md details[open]>summary{margin-bottom:16px}.md summary:focus-visible{outline:2px solid #1565cf;outline-offset:5px}.md .scroll{overflow:auto}.md table{width:100%;border-collapse:collapse;white-space:nowrap}.md th,.md td{padding:11px 13px;border-bottom:1px solid #e7edf3;text-align:left}.md th{background:#f4f7fa}.md td.wrap{white-space:normal;min-width:220px}.md a{color:#1565cf}.md .funnel{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}.md progress{width:100%;height:14px;accent-color:#1565cf}.md .notice{background:#fff6dc;padding:12px;border-radius:8px;margin:10px 0}@media(max-width:800px){.md .cards,.md .funnel{grid-template-columns:repeat(2,1fr)}.md .panel{padding:14px}}
 .md .group-filter{flex-basis:100%;align-items:flex-start}.md .timeline summary{font-size:14px}.md .timeline ol{padding-left:20px;margin:0}.md .timeline li+li{margin-top:8px}.md .employee-picker button{max-width:250px}
 .md .choice-filters{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;flex-basis:100%}
@@ -468,11 +478,11 @@ $renderTimeline = static function ($timeline, array $labels, $fallback) use ($h,
 .md .md-measure i{display:block;width:var(--measure);height:12px;background:var(--series);border-radius:3px}
 .md .md-legend{display:flex;flex-wrap:wrap;gap:8px 18px;margin-bottom:12px}
 .md .md-legend span::before{content:"";display:inline-block;width:10px;height:10px;background:var(--series);margin-right:5px;border-radius:2px}
-.md .md-chart-months{display:flex;gap:12px;overflow:auto;padding-bottom:6px}
-.md .md-chart-months .md-chart-row{display:flex;flex-direction:column-reverse;gap:5px;min-width:65px}
+.md .md-chart-months{display:flex;gap:16px;overflow:auto;padding:24px 0 6px}
+.md .md-chart-months .md-chart-row{display:flex;flex-direction:column-reverse;gap:5px;flex:none;min-width:65px;text-align:center}
 .md .md-chart-months .md-measures{display:flex;align-items:end;height:128px;border-bottom:1px solid #bcc9d8}
-.md .md-chart-months .md-measure{display:flex;align-items:end;width:16px;height:100%}
-.md .md-chart-months i{width:100%;height:var(--measure)}
+.md .md-chart-months .md-measure{display:flex;flex-direction:column-reverse;align-items:center;min-width:20px;height:100%;white-space:nowrap;font-size:12px;font-weight:600}
+.md .md-chart-months i{width:16px;flex:0 0 var(--measure)}
 .md .md-chart-months .md-chart-row>span{white-space:nowrap}
 .md .md-deadline-chart{display:flex;align-items:center;gap:18px;flex-wrap:wrap}
 .md .md-deadline-ring{display:grid;place-items:center;width:108px;aspect-ratio:1;border-radius:50%;background:conic-gradient(#11816c var(--on-time),#a66115 0)}
@@ -482,6 +492,9 @@ $renderTimeline = static function ($timeline, array $labels, $fallback) use ($h,
 </style>
 <div class="md">
 <h1>Маркетинг · задачи</h1><p class="muted"><?= $h($today->format('d.m.Y H:i')) ?> МСК · Все задачи группы · выборка от лица администратора</p>
+<?php if ($tab === 'control'): ?>
+<details class="panel"><summary>Фильтры · <?= $h($groupNames[$groupId]) ?> · <?= count($selectedEmployees)+count($selectedDepartments)+count($selectedTags)+count($selectedStages)+count($selectedStatusOptions) ?> выбрано</summary>
+<?php endif ?>
 <form class="panel filters" method="get">
     <input type="hidden" name="tab" value="<?= $h($tab) ?>">
 
@@ -496,8 +509,10 @@ $renderTimeline = static function ($timeline, array $labels, $fallback) use ($h,
     <?php endforeach ?>
     </select>
 </label>
+<?php if ($tab !== 'control'): ?>
 <label>С<input type="date" name="from" required value="<?= $h($fromDate->format('Y-m-d')) ?>"></label>
 <label>По<input type="date" name="to" required value="<?= $h($endDate->format('Y-m-d')) ?>"></label>
+<?php endif ?>
 <?php foreach ([
     ['employees', 'user', 'Инициаторы', 'Все сотрудники', $selectedEmployees, true],
     ['departments', 'department', 'Подразделения', 'Выбрать подразделения', $selectedDepartments, $departmentPickerAvailable],
@@ -546,6 +561,7 @@ $renderTimeline = static function ($timeline, array $labels, $fallback) use ($h,
         <?php endforeach ?>
     </dl>
 </section>
+<?php if ($tab === 'control'): ?></details><?php endif ?>
 <script>
 BX.ready(function () {
     const groupSelect = document.getElementById('md-group');
@@ -663,14 +679,14 @@ BX.ready(function () {
 <?php if (!$available['history']): ?><div class="notice">История изменений недоступна: возвраты и исторические статусы не рассчитываются достоверно. Сравнение числа задач и часов доступно; исторические воронки и состояние задач недоступны.</div><?php endif ?>
 <?php if (!$available['elapsed']): ?><div class="notice">Учёт времени недоступен. Трудозатраты не заменяются длительностью задачи.</div><?php endif ?>
 <?php if (!$tasks): ?><div class="notice">В группе нет задач.</div><?php endif ?>
-<div class="cards">
+<?php if ($cards): ?><div class="cards">
 <?php foreach ($cards as [$label, $value, $target]): ?>
     <a class="card card-link" href="<?= $h($tabUrl($target)) ?>">
         <div class="muted"><?= $h($label) ?></div>
         <div class="value"><?= is_string($value) ? $h($value) : $fmt($value) ?></div>
     </a>
 <?php endforeach ?>
-</div>
+</div><?php endif ?>
 <nav class="report-tabs" aria-label="Разделы отчёта">
 <?php foreach ($tabs as $id => $title): ?>
     <a href="<?= $h($tabUrl($id)) ?>" <?= $id === $tab ? 'aria-current="page"' : '' ?>><?= $h($title) ?></a>
@@ -681,7 +697,9 @@ BX.ready(function () {
     <h2 id="md-tab-title"><?= $h($tabs[$tab]) ?></h2>
     <button type="button" id="md-export" hidden>Экспорт в Excel</button>
 </div>
-<?php if ($tab === 'monthly'): ?>
+<?php if ($tab === 'control'): ?>
+    <?php require __DIR__.'/dashboard_control_view.php'; ?>
+<?php elseif ($tab === 'monthly'): ?>
     <?php
     $months = marketingMonthlyActivity($reportTasks, $fromDate, $toDate, $now, $selectedStatuses, $selectedStages, $defaultStage, $creatorIds, $available['history']);
     $monthSeries = ['created'=>'Создано', 'closed'=>'Завершено', 'waiting'=>'Ждут выполнения'];
@@ -699,14 +717,13 @@ BX.ready(function () {
         <?php if (!$months): ?><tr><td colspan="4">Нет данных за выбранный период</td></tr><?php endif ?>
         </tbody>
     </table></div>
-    <h3>Статусы на конец периода</h3>
-    <?php
-    $chart = $statusChart();
-    ?>
-    <div class="md-screen-reader"><table>
-        <thead><tr><th scope="col">Статус</th><th scope="col">Задачи</th></tr></thead>
-        <tbody><?php foreach ($chart as $row): ?><tr><td><?= $h($row['label']) ?></td><td><?= $fmt($row['values']['count']) ?></td></tr><?php endforeach ?></tbody>
-    </table></div>
+    <!-- Сохраняем лист статусов в Excel без повторения графика на вкладке. -->
+    <table hidden data-sheet="Статусы">
+        <thead><tr><th>Статус</th><th>Задачи</th></tr></thead>
+        <tbody><?php foreach ($statusLabels as $code=>$label): ?>
+            <tr><td><?= $h($label) ?></td><td><?= $fmt($current['statuses'][$code]) ?></td></tr>
+        <?php endforeach ?></tbody>
+    </table>
 <?php elseif (in_array($tab, ['employees', 'initiators', 'departments', 'tags'], true)): ?>
     <?php
     [$groupLabel, $tasksLabel, $groupName] = $groups[$tab];
@@ -739,7 +756,7 @@ BX.ready(function () {
     </table></div>
 <?php elseif ($tab === 'tasks'): ?>
     <?php $statusChart(); ?>
-<div class="scroll"><table><thead><tr><th scope="col">Инициатор / подразделение</th><th>Задача</th><th scope="col">Теги</th><th>Ответственный / соисполнители</th><th>Статус</th><th>Рабочие дни в работе</th><th>Возвраты</th><th>Часы за период / сотрудники</th><th>Воронка по статусам</th><th data-no-export>Воронка по стадиям канбана</th></tr></thead><tbody><?php foreach($current['rows'] as $item): ?>
+<div class="scroll"><table><thead><tr><th scope="col">Инициатор / подразделение</th><th>Задача</th><th scope="col">Теги</th><th>Ответственный / соисполнители</th><th>Статус</th><th>В работе, р.д.</th><th>Возвраты</th><th>Часы за период / сотрудники</th><th>Воронка по статусам</th></tr></thead><tbody><?php foreach($current['rows'] as $item): ?>
 <?php
 $taskRow = $tasks[$item['id']] ?? null;
 $creator = $taskRow['creator'] ?? 0;
@@ -758,9 +775,8 @@ $departments = $userDepartments[$creator] ?? [];
 <td><?= $fmt($item['days']) ?></td>
 <td><?= $fmt($available['history']?$item['returns']:null) ?></td><td><?= $fmt($available['elapsed']?$item['hours']:null) ?><?php if ($available['elapsed']): foreach ($item['employeeHours'] as $worker=>$hours): ?><div class="muted"><?= $h($name($worker)) ?>: <?= $fmt($hours) ?> ч</div><?php endforeach; endif ?></td>
 <td><?php $renderTimeline($available['history'] && $taskRow ? marketingTaskTimeline($taskRow, 'STATUS', $cutoff) : null, $statusNames, 'Статус'); ?></td>
-<td data-no-export><?php $renderTimeline($available['history'] && $stageNames ? marketingTaskTimeline($taskRow, 'STAGE_ID', $cutoff, $defaultStage) : null, $stageNames, 'Стадия'); ?></td>
 </tr><?php endforeach ?>
-<?php if (!$current['rows']): ?><tr><td colspan="10">Нет задач по выбранным условиям</td></tr><?php endif ?>
+<?php if (!$current['rows']): ?><tr><td colspan="9">Нет задач по выбранным условиям</td></tr><?php endif ?>
 </tbody></table></div>
 <?php elseif (in_array($tab, ['stale', 'returns', 'deadlines', 'hours'], true)): ?>
     <?php
@@ -783,10 +799,11 @@ $departments = $userDepartments[$creator] ?? [];
     arsort($detailRows);
     if ($tab !== 'deadlines') {
         $chart = [];
-        foreach (array_slice($detailRows, 0, 10, true) as $id => $value) {
+        $limit = $tab === 'stale' ? 5 : 10;
+        foreach (array_slice($detailRows, 0, $limit, true) as $id => $value) {
             $chart[] = ['label'=>$tasks[$id]['title'], 'values'=>['count'=>$value]];
         }
-        if ($chart) { echo '<h3>До 10 задач с наибольшим значением</h3>'; }
+        if ($chart) { echo $tab === 'stale' ? '<h3>Топ-5 задач без движения</h3>' : '<h3>До 10 задач с наибольшим значением</h3>'; }
         $renderBars($chart, ['count'=>$detailLabels[$tab]]);
     }
     ?>
@@ -1005,12 +1022,18 @@ foreach ($a + $b as $id=>$unused) {
                 + '<Relationship Id="rId1" Type="' + office + '/officeDocument" Target="xl/workbook.xml"/></Relationships>',
         };
         const sheetList = [];
-        const sheetLinks = [];
-        const overrides = [];
+        parts['xl/styles.xml'] = '<styleSheet xmlns="' + spreadsheet + '">'
+            + '<fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>'
+            + '<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>'
+            + '<borders count="1"><border/></borders><cellStyleXfs count="1"><xf/></cellStyleXfs>'
+            + '<cellXfs count="2"><xf xfId="0"/><xf xfId="0" applyAlignment="1"><alignment wrapText="1" vertical="top"/></xf></cellXfs>'
+            + '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>';
+        const sheetLinks = ['<Relationship Id="styles" Type="' + office + '/styles" Target="styles.xml"/>'];
+        const overrides = ['<Override PartName="/xl/styles.xml" ContentType="' + types + 'styles+xml"/>'];
         sheets.forEach(function (sheet, index) {
             const id = index + 1;
             const target = 'worksheets/sheet' + id + '.xml';
-            parts['xl/' + target] = '<worksheet xmlns="' + spreadsheet + '"><sheetData>' + sheet.rows.join('') + '</sheetData></worksheet>';
+            parts['xl/' + target] = '<worksheet xmlns="' + spreadsheet + '">' + (sheet.columns || '') + '<sheetData>' + sheet.rows.join('') + '</sheetData></worksheet>';
             sheetList.push('<sheet name="' + xmlEscape(sheet.title).replace(/"/g, '&quot;') + '" sheetId="' + id + '" r:id="rId' + id + '"/>');
             sheetLinks.push('<Relationship Id="rId' + id + '" Type="' + office + '/worksheet" Target="' + target + '"/>');
             overrides.push('<Override PartName="/xl/' + target + '" ContentType="' + types + 'worksheet+xml"/>');
@@ -1028,17 +1051,28 @@ foreach ($a + $b as $id=>$unused) {
     button.hidden = false;
     button.addEventListener('click', function () {
         const tables = Array.from(panel.querySelectorAll('table'));
-        const sheets = tables.map(function (table, index) {
+        const sheets = tables.map(function (table) {
             const rows = Array.from(table.rows).filter(function (tr) {
                 return !Array.from(tr.cells).some(function (td) { return td.colSpan > 1; });
             }).map(function (tr) {
-                const cells = Array.from(tr.cells).filter(td => !td.hasAttribute('data-no-export'));
+                const cells = Array.from(tr.cells);
                 return row([cell(tr.parentElement.tagName === 'THEAD' ? 'Проект' : panel.dataset.project)]
                     .concat(cells.map(function (td, i) {
+                        if (td.dataset.exportValue) { return cell(td.dataset.exportValue); }
+                        const timeline = td.querySelector('details.timeline');
+                        if (timeline) {
+                            const lines = Array.from(timeline.querySelectorAll('summary, li'), function (part) {
+                                return part.textContent.trim().replace(/\s+/g, ' ');
+                            });
+                            return '<c s="1" t="inlineStr"><is><t>' + xmlEscape(lines.join('\n')) + '</t></is></c>';
+                        }
                         return cell(td.innerText || td.textContent, i > 0 && td.tagName === 'TD' && !td.classList.contains('wrap'));
                     })));
             });
-            return {title:table.dataset.sheet || (index === 0 ? 'Данные' : 'Статусы'), rows};
+            const timeline = table.querySelector('td .timeline');
+            const column = timeline ? timeline.closest('td').cellIndex + 2 : 0; // Excel includes the project column.
+            const columns = column ? '<cols><col min="' + column + '" max="' + column + '" width="78" customWidth="1"/></cols>' : '';
+            return {title:table.dataset.sheet || 'Данные', rows, columns};
         });
         const filters = Array.from(document.querySelectorAll('.applied-filters dl > div'), function (filter) {
             return row([cell(filter.querySelector('dt').textContent), cell(filter.querySelector('dd').textContent)]);
@@ -1062,8 +1096,8 @@ foreach ($a + $b as $id=>$unused) {
 <details class="panel">
     <summary>Как считаются показатели</summary>
     <p>Каждая задача и подзадача выбранной группы учитывается отдельно по собственным данным. Статус определяется на конец периода. По постановщику учитываются все выбранные сотрудники и сотрудники выбранных подразделений, включая вложенные отделы. Фильтр «Теги» ищет любое из выбранных значений среди собственных тегов задачи или подзадачи. В фильтре «Статусы» пресет «В работе» объединяет несколько статусов из списка задач Битрикса. Фильтры «Статусы» и «Стадии канбана» используют состояние на конец каждого сравниваемого диапазона. Все заполненные фильтры применяются одновременно.</p>
-    <p>Воронки показывают календарное время от создания задачи до завершения или конца выбранного диапазона. Для текущего диапазона расчёт ограничен моментом обновления. При повторном открытии показываются все зафиксированные интервалы до итогового завершения. Названия стадий берутся из канбана группы, переходы — из сохранившегося журнала.</p>
-    <p>Рабочие дни считаются по пятидневке и праздничным дням РФ от фактического начала задачи (или создания) до завершения или конца диапазона. Трудозатраты — время, записанное сотрудниками в выбранном диапазоне. В разделе «Исполнители» часы относятся к сотруднику, который их записал. В разделах «Инициаторы», «Подразделения» и «Теги» часы относятся к задаче. Задача с несколькими тегами учитывается в строке каждого своего тега. Если инициатор состоит в нескольких подразделениях, задача учитывается в каждом из них. В долю завершённых в срок входят завершённые задачи с указанным дедлайном. Порог для показателя «Без движения» — <?= $staleDays ?> календарных дней с последней активности.</p>
+    <p>Воронка по статусам показывает календарное время от создания задачи до завершения или конца выбранного диапазона. Для текущего диапазона расчёт ограничен моментом обновления. При повторном открытии показываются все зафиксированные интервалы до итогового завершения.</p>
+    <p>Рабочие дни считаются по пятидневке и праздничным дням РФ от фактического начала задачи (или создания) до завершения или конца диапазона. Трудозатраты — время, записанное сотрудниками в выбранном диапазоне. В разделе «Исполнители» часы относятся к сотруднику, который их записал. В разделах «Инициаторы», «Подразделения» и «Теги» часы относятся к задаче. Задача с несколькими тегами учитывается в строке каждого своего тега. Если инициатор состоит в нескольких подразделениях, задача учитывается в каждом из них. Просрочка считается в рабочих днях со следующего дня после даты срока по дату завершения включительно. В долю завершённых в срок входят завершённые задачи с указанным дедлайном. Порог для показателя «Без движения» — <?= $staleDays ?> календарных дней с последней активности.</p>
 </details>
 </div>
 <?php require($_SERVER['DOCUMENT_ROOT'] . '/bitrix/footer.php'); ?>

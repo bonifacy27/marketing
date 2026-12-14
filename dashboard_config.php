@@ -1,5 +1,9 @@
 <?php
 return [
+    'control'=>[
+        'critical'=>5, 'soon'=>2, 'idle'=>5, 'long_idle'=>10,
+        'waiting'=>3, 'review'=>2, 'long'=>10, 'returns'=>2,
+    ],
     'group_id' => 242, // Default report group.
     'additional_group_ids' => [184],
     // 0: first active member of Bitrix administrator group (ID 1).
