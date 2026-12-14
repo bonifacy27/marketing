@@ -25,7 +25,7 @@ function marketingControl(array $tasks, $at, array $config, array $stageMap, $hi
         $user = $task['responsible'];
         ++$result['open'];
         if (!isset($result['people'][$user])) {
-            $result['people'][$user] = ['open'=>0, 'total'=>0, 'levels'=>[0,0,0], 'counts'=>[]];
+            $result['people'][$user] = ['open'=>0, 'total'=>0, 'levels'=>[0,0,0]];
         }
         $person = &$result['people'][$user];
         ++$person['open'];
@@ -72,7 +72,6 @@ function marketingControl(array $tasks, $at, array $config, array $stageMap, $hi
         ++$person['total'];
         ++$person['levels'][$level];
         foreach ($flags as $key) {
-            $person['counts'][$key] = ($person['counts'][$key] ?? 0)+1;
             $result['counts'][$key] = ($result['counts'][$key] ?? 0)+1;
         }
         unset($person);
