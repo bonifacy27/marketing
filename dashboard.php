@@ -275,9 +275,11 @@ $tab = isset($tabs[$requestedTab]) ? $requestedTab : ($showComparison ? 'compari
 require_once __DIR__.'/dashboard_control.php';
 $limits = $config['control'] = ($config['control'] ?? []) + MARKETING_CONTROL_DEFAULTS;
 $staleDays = $limits['idle'];
+$watchInterval = $get('watch_interval') === 'month' ? 'month' : 'week';
 if ($tab === 'control') {
+    $baseline = marketingControlBaseline($today, $watchInterval);
     $control = marketingControl($reportTasks,$now,$config,$stageMap,$available['history'],$selectedStatuses,$selectedStages,$defaultStage,$creatorIds);
-    $previous = $available['history'] ? marketingControl($reportTasks,$today->modify('-7 days')->getTimestamp(),$config,$stageMap,true,$selectedStatuses,$selectedStages,$defaultStage,$creatorIds)['counts'] : null;
+    $previous = $available['history'] ? marketingControl($reportTasks,$baseline->getTimestamp(),$config,$stageMap,true,$selectedStatuses,$selectedStages,$defaultStage,$creatorIds)['counts'] : null;
 } else {
     $current = marketingReport($reportTasks,$fromDate->getTimestamp(),$toDate->getTimestamp(),$now,$staleDays,$config,$stageMap,$available,$selectedStatuses,$selectedStages,$defaultStage,$creatorIds,$userDepartments);
     $comparison = marketingReport($reportTasks,$comparisonFrom->getTimestamp(),$comparisonTo->getTimestamp(),$now,$staleDays,$config,$stageMap,$available,$selectedStatuses,$selectedStages,$defaultStage,$creatorIds,$userDepartments);
@@ -316,6 +318,7 @@ $multiselects = [
     ['stages', 'Стадии канбана', $stageNames, $selectedStages, 'Нет доступных стадий'],
 ];
 $comparisonFilters = [
+    'watch_interval' => $watchInterval,
     'group' => $groupId,
     'from' => $fromDate->format('Y-m-d'),
     'to' => $endDate->format('Y-m-d'),
@@ -403,7 +406,10 @@ $appliedFilters = [
     'Статусы' => (in_array('in_progress', $selectedStatusOptions, true) ? $inProgressLabel . ' · ' : '') . ($selectedStatuses ? implode(', ', array_map(static function ($id) use ($statusNames) { return $statusNames[$id]; }, $selectedStatuses)) : 'Все статусы'),
     'Стадии канбана' => $selectedStages ? implode(', ', array_map(static function ($id) use ($stageNames) { return $stageNames[$id]; }, $selectedStages)) : 'Все стадии',
 ];
-if ($tab === 'control') { $appliedFilters['Период'] = 'На '.$today->format('d.m.Y H:i'); }
+if ($tab === 'control') {
+    $appliedFilters['Период'] = 'На '.$today->format('d.m.Y H:i');
+    $appliedFilters['Сравнение'] = ($watchInterval === 'month' ? '1 месяц' : '1 неделя').' · '.$baseline->format('d.m.Y H:i').' МСК';
+}
 $statusChart = static function () use (&$current, $statusLabels, $renderBars) {
     $chart = [];
     foreach ($statusLabels as $code=>$label) {
@@ -564,6 +570,7 @@ $renderTimeline = static function ($timeline, array $labels, $fallback) use ($h,
 <details class="panel"><summary>Фильтры · <?= $h($groupNames[$groupId]) ?> · <?= count($selectedEmployees)+count($selectedDepartments)+count($selectedTags)+count($selectedStages)+count($selectedStatusOptions) ?> выбрано</summary>
 <?php endif ?>
 <form class="panel filters" method="get">
+    <input type="hidden" name="watch_interval" value="<?= $watchInterval ?>">
     <input type="hidden" name="tab" value="<?= $h($tab) ?>">
 
 <?php if ($customComparison): ?>
@@ -1207,7 +1214,7 @@ foreach ($a + $b as $id=>$unused) {
         <tr><th scope="row">Повторные возвраты</th><td>Число возвратов за всю доступную историю — <?= $limits['returns'] ?> или больше.</td></tr>
         </tbody>
     </table>
-    <p><b>Изменение за неделю</b> — разница между числом сейчас и оценкой семь дней назад. Например, «+3» означает, что таких задач стало на три больше. Оценка зависит от полноты журнала и использует текущие назначения, сроки и состав группы. Прочерк означает отсутствие данных.</p>
+    <p><b>Изменение за неделю или месяц</b> — разница между текущим числом задач и оценкой на тот же час и минуту 7 календарных дней назад (по умолчанию) или в тот же день прошлого месяца. Если такого числа нет, берём последний день месяца. Например, «+3» означает, что таких задач стало на три больше. Оценка зависит от полноты журнала и использует текущие назначения, сроки и состав группы. Прочерк означает отсутствие данных.</p>
     <p><b>Возврат</b> — переход из «Ждёт контроля» или «Завершена» в ожидание выполнения или выполнение, либо из стадии согласования в работу. Переходы по статусу и стадии в одну секунду считаются одним возвратом.</p>
 
     <h3>Из чего складывается риск</h3>

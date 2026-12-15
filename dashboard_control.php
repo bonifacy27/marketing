@@ -93,3 +93,12 @@ function marketingControl(array $tasks, $at, array $config, array $stageMap, $hi
     uasort($result['people'], static function ($a,$b) { return $b['total'] <=> $a['total']; });
     return $result;
 }
+
+function marketingControlBaseline(DateTimeImmutable $now, $interval)
+{
+    if ($interval !== 'month') { return $now->modify('-7 days'); }
+    // Subtracting a month directly can roll March 31 back into March.
+    $first = $now->modify('first day of previous month');
+    $day = min((int)$now->format('j'), (int)$first->format('t'));
+    return $first->setDate((int)$first->format('Y'), (int)$first->format('n'), $day);
+}

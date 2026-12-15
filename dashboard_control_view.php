@@ -1,4 +1,5 @@
 <?php
+$intervalText = $watchInterval === 'month' ? 'за месяц' : 'за неделю';
 $limits = $config['control'];
 $reasons = [
     'late'=>'Просрочено', 'soon'=>'Риск просрочки', 'idle'=>'Без движения',
@@ -11,6 +12,10 @@ $maxCount = max(array_merge([1],array_column($control['people'],'total')));
 $personName = static function ($id) use ($name) { return $id ? $name($id) : 'Не указан'; };
 ?>
 <style>
+.md .watch-period{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:12px 0}
+.md .watch-period a{background:#edf3fb;color:#154b95;text-decoration:none;padding:7px 12px;border-radius:7px;font-weight:bold}
+.md .watch-period a[aria-current]{background:#124fa3;color:white}
+.md .watch-period a:hover,.md .watch-period a:focus-visible{outline:2px solid #124fa3;outline-offset:2px}
 .md .watch-cards,.md .watch-sides{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(185px,100%),1fr));gap:12px}
 .md button.watch-card{background:#f7f9fc;color:#243750;text-align:left;max-width:none;padding:14px;border:1px solid #dde5ef;border-top:3px solid #cc4747;display:grid;gap:4px}
 .md button.watch-card:nth-child(even){border-top-color:#e48a21}
@@ -31,9 +36,18 @@ $personName = static function ($id) use ($name) { return $id ? $name($id) : 'Н�
 .md .watch #risk-list{scroll-margin-top:24px}
 </style>
 <div class="watch">
+<nav class="watch-period" aria-label="Интервал сравнения">
+    <strong>Сравнение</strong>
+    <?php foreach (['week'=>'1 неделя', 'month'=>'1 месяц'] as $interval=>$title):
+        $params = array_replace($navigationFilters, ['tab'=>'control', 'watch_interval'=>$interval]);
+    ?>
+    <a href="?<?= $h(http_build_query($params, '', '&')) ?>#md-tab-content" <?= $interval === $watchInterval ? 'aria-current="true"' : '' ?>><?= $title ?></a>
+    <?php endforeach ?>
+    <span class="muted">Сравниваем с <?= $baseline->format('d.m.Y H:i') ?> МСК</span>
+</nav>
 <p><strong><?= count($control['issues']) ?> из <?= $control['open'] ?> открытых задач требуют внимания</strong> · Все даты создания, на <?= $today->format('d.m.Y H:i') ?> МСК</p>
 <table hidden data-sheet="Мониторинг текущих задач">
-<thead><tr><th>Показатель</th><th>Сейчас</th><th>Неделю назад, оценка</th></tr></thead>
+<thead><tr><th>Показатель</th><th>Сейчас</th><th><?= $watchInterval === 'month' ? 'Месяц' : 'Неделю' ?> назад, оценка</th></tr></thead>
 <tbody><?php foreach ($reasons as $key=>$label): ?>
 <tr><td><?= $h($label) ?></td><td><?= $key === 'returns' && !$available['history'] ? '—' : ($control['counts'][$key] ?? 0) ?></td>
 <td><?= $previous === null ? '—' : ($previous[$key] ?? 0) ?></td></tr>
@@ -46,11 +60,11 @@ $personName = static function ($id) use ($name) { return $id ? $name($id) : 'Н�
 ?>
 <button type="button" class="watch-card" data-filter="<?= $key ?>" data-title="<?= $h($label) ?>" <?= $missing || !$control['issues'] ? 'disabled' : '' ?>>
     <span><?= $h($label) ?></span><strong><?= $missing ? '—' : $count ?></strong>
-    <small style="color:<?= $delta > 0 ? '#ac2435' : ($delta < 0 ? '#117353' : '#59677b') ?>"><?= $delta === null ? 'Нет истории' : (($delta>0?'+':'').$delta.' за неделю') ?></small>
+    <small style="color:<?= $delta > 0 ? '#ac2435' : ($delta < 0 ? '#117353' : '#59677b') ?>"><?= $delta === null ? 'Нет истории' : (($delta>0?'+':'').$delta.' '.$intervalText) ?></small>
 </button>
 <?php endforeach ?>
 </div>
-<p class="muted">Нажмите на карточку или имя, чтобы открыть задачи. Изменение за неделю приблизительное. <a href="#md-guide" id="md-guide-link">Как считаются показатели</a></p>
+<p class="muted">Нажмите на карточку или имя, чтобы открыть задачи. Изменение <?= $intervalText ?> приблизительное. <a href="#md-guide" id="md-guide-link">Как считаются показатели</a></p>
 <?php if ($control['unknown']): ?><p class="notice">Для <?= $control['unknown'] ?> задач не установлено начало статуса. Для них длительность статуса не учитывается.</p><?php endif ?>
 <?php if ($control['issues']): ?>
 <h3>Проблемные задачи по исполнителям</h3>
