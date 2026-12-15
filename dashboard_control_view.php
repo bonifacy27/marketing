@@ -107,8 +107,8 @@ $personName = static function ($id) use ($name) { return $id ? $name($id) : 'Н�
     $overdue = array_filter(array_column($ages,'late'));
 ?>
 <tr><td><button class="pick" data-filter="<?= $side.'-'.$uid ?>" data-title="<?= $h($label.' · '.$personName($uid)) ?>"><?= $h($personName($uid)) ?></button></td>
-<td><?= count($ages) ?></td><td><?= $fmt($known ? round(array_sum($known)/count($known),1) : null) ?></td>
-<td><?= $overdue ? $fmt(round(array_sum($overdue)/count($overdue),1)) : '—' ?></td></tr>
+<td><?= count($ages) ?></td><td><?= $fmt($known ? (int)round(array_sum($known)/count($known)) : null) ?></td>
+<td><?= $overdue ? $fmt((int)round(array_sum($overdue)/count($overdue))) : '—' ?></td></tr>
 <?php endforeach ?>
 <?php if (!$people): ?><tr><td colspan="4">Нет задержек</td></tr><?php endif ?>
 </tbody></table></div></div>

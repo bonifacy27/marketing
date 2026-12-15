@@ -7,15 +7,44 @@ function marketingWorkingDays($start, $end, array $calendar)
     $last = (new DateTimeImmutable('@' . $end))->setTimezone($day->getTimezone())->setTime(0, 0);
     $count = 0;
     while ($day <= $last) {
-        $date = $day->format('Y-m-d');
-        if (in_array($date, $calendar['working_dates'], true) ||
-            (!in_array((int)$day->format('N'), $calendar['weekends'], true) &&
-             !in_array($date, $calendar['holidays'], true) &&
-             !in_array($day->format('j.n'), $calendar['annual_holidays'], true))) { ++$count; }
+        if (marketingWorkingDate($day, $calendar)) { ++$count; }
         $day = $day->modify('+1 day');
     }
     return $count;
 }
+function marketingWorkingDate(DateTimeImmutable $day, array $calendar)
+{
+    $date = $day->format('Y-m-d');
+    return in_array($date, $calendar['working_dates'], true) ||
+        (!in_array((int)$day->format('N'), $calendar['weekends'], true) &&
+         !in_array($date, $calendar['holidays'], true) &&
+         !in_array($day->format('j.n'), $calendar['annual_holidays'], true));
+}
+
+// Each interval is half-open so a transition never counts the same time twice.
+function marketingTimelineDays(array $segments, array $calendar)
+{
+    $zone = new DateTimeZone($calendar['timezone']);
+    $total = 0;
+    $durations = [];
+    foreach ($segments as $segment) {
+        $day = (new DateTimeImmutable('@'.$segment['from']))->setTimezone($zone)->setTime(0, 0);
+        $duration = 0;
+        while ($day->getTimestamp() < $segment['to']) {
+            $next = $day->modify('+1 day');
+            if (marketingWorkingDate($day, $calendar)) {
+                $start = max($day->getTimestamp(), $segment['from']);
+                $end = min($next->getTimestamp(), $segment['to']);
+                $duration += ($end - $start) / ($next->getTimestamp() - $day->getTimestamp());
+            }
+            $day = $next;
+        }
+        $total += $duration;
+        $durations[] = (int)round($duration);
+    }
+    return ['total'=>(int)round($total), 'segments'=>$durations];
+}
+
 function marketingOverdueDays($deadline, $closed, array $calendar)
 {
     if ($closed <= $deadline) { return 0; }
@@ -191,10 +220,10 @@ function marketingReport(array $tasks, $from, $to, $now, $staleDays, array $cale
         if ($closedInPeriod) {
             ++$report['closed']; ++$report['employees'][$user]['done'];
             if ($task['deadline']) {
-                $onTime = marketingOverdueDays($task['deadline'], $task['closed'], $calendar) === 0;
-                $report['deadlineTasks'][$id] = $onTime;
+                $overdue = marketingOverdueDays($task['deadline'], $task['closed'], $calendar);
+                $report['deadlineTasks'][$id] = $overdue;
                 ++$report['withDeadline'];
-                $report['onTime'] += (int)$onTime;
+                $report['onTime'] += (int)($overdue === 0);
             }
         }
         $report['taskReturns'][$id] = 0;
@@ -209,9 +238,10 @@ function marketingReport(array $tasks, $from, $to, $now, $staleDays, array $cale
             }
         }
         if ($task['changed'] && $task['changed'] < $cutoff) { $lastActivity = max($lastActivity,$task['changed']); }
-        $isStale = !$completed && $status !== 7 && $cutoff - 1 - $lastActivity > $staleDays * 86400;
+        $idleDays = $completed || $status === 7 ? 0 : marketingOverdueDays($lastActivity, $cutoff - 1, $calendar);
+        $isStale = $idleDays > $staleDays;
         if ($isStale) {
-            $report['stale'][$id] = ['title'=>$task['title'],'days'=>(int)floor(($cutoff-1-$lastActivity)/86400),'returns'=>$returnTimes[$id] ?? []];
+            $report['stale'][$id] = ['title'=>$task['title'],'days'=>$idleDays,'returns'=>$returnTimes[$id] ?? []];
             ++$report['employees'][$user]['stale'];
         }
         $taskHours = 0;

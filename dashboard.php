@@ -52,7 +52,6 @@ $comparisonFrom = $customComparison ? $customComparisonFrom
 $comparisonEnd = $customComparison ? $customComparisonEnd : $fromDate->modify('-1 day');
 $comparisonTo = $comparisonEnd->modify('+1 day');
 $showComparison = $hasComparisonDates || $get('comparison') === '1';
-$staleDays = 7;
 $readMultiple = static function ($key) {
     $values = $_GET[$key] ?? [];
     return is_array($values) ? array_values(array_unique(array_filter($values, 'is_string'))) : [];
@@ -275,6 +274,7 @@ $requestedTab = $get('tab');
 $tab = isset($tabs[$requestedTab]) ? $requestedTab : ($showComparison ? 'comparison' : 'control');
 require_once __DIR__.'/dashboard_control.php';
 $limits = $config['control'] = ($config['control'] ?? []) + MARKETING_CONTROL_DEFAULTS;
+$staleDays = $limits['idle'];
 if ($tab === 'control') {
     $control = marketingControl($reportTasks,$now,$config,$stageMap,$available['history'],$selectedStatuses,$selectedStages,$defaultStage,$creatorIds);
     $previous = $available['history'] ? marketingControl($reportTasks,$today->modify('-7 days')->getTimestamp(),$config,$stageMap,true,$selectedStatuses,$selectedStages,$defaultStage,$creatorIds)['counts'] : null;
@@ -348,7 +348,7 @@ $cards = $tab === 'control' ? [] : [
     ['Выполнено в срок', $current['percent'] === null ? null :
         $fmt($current['onTime']).' ('.str_replace('.', ',', (string)$current['percent']).'%)', 'deadlines'],
     ['Возвраты', $available['history'] ? $current['returns'] : null, 'returns'],
-    ['Без движения > ' . $staleDays . ' дней', count($current['stale']), 'stale'],
+    ['Без движения > ' . $staleDays . ' р.д.', count($current['stale']), 'stale'],
     ['Трудозатраты, ч', $available['elapsed'] ? $current['hours'] : null, 'hours'],
 ];
 $displayDate = static function ($value) use ($zone) {
@@ -359,7 +359,8 @@ $renderBars = static function (array $rows, array $series, $vertical = false) us
     foreach ($rows as $row) {
         foreach ($series as $key => $label) { $max = max($max, $row['values'][$key] ?? 0); }
     }
-    if ($max <= 0) { return; }
+    if (!$rows || (!$vertical && $max <= 0)) { return; }
+    $max = max(1, $max);
     ?>
     <div class="md-chart" aria-hidden="true">
         <?php if (count($series) > 1): ?>
@@ -409,23 +410,24 @@ $statusChart = static function () use (&$current, $statusLabels, $renderBars) {
     }
     $renderBars($chart, ['count'=>'Задачи']);
 };
-$renderTimeline = static function ($timeline, array $labels, $fallback) use ($h, $zone) {
+$renderTimeline = static function ($timeline, array $labels, $fallback) use ($h, $zone, $config) {
     if ($timeline === null) {
         echo '<span class="muted">Нет данных о переходах</span>';
         return;
     }
-    $days = static function ($seconds) { return number_format($seconds / 86400, 2, ',', ' ') . ' дн.'; };
+    $days = marketingTimelineDays($timeline['segments'], $config);
+    $summary = ($timeline['completed'] ? 'Завершена за ' : 'Всего ').$days['total'].' р.д.';
     $date = static function ($timestamp) use ($zone) {
         return (new DateTimeImmutable('@' . $timestamp))->setTimezone($zone)->format('d.m.Y H:i');
     };
     ?>
-    <details class="timeline" data-total="<?= $timeline['completed'] ? 'Завершена за' : 'Всего' ?> <?= (int)round($timeline['seconds']/86400) ?> дн.">
-        <summary><?= $timeline['completed'] ? 'Завершена за' : 'Всего' ?> <?= $days($timeline['seconds']) ?></summary>
+    <details class="timeline">
+        <summary><?= $h($summary) ?></summary>
         <ol>
-        <?php foreach ($timeline['segments'] as $segment): ?>
+        <?php foreach ($timeline['segments'] as $index=>$segment): ?>
             <li>
                 <?= $h($segment['state'] === null ? 'Нет данных' : ($labels[$segment['state']] ?? $fallback . ' #' . $segment['state'])) ?>
-                · <?= $days($segment['to'] - $segment['from']) ?>
+                · <?= $days['segments'][$index] ?> р.д.
                 <div class="muted"><?= $h($date($segment['from']) . ' — ' . $date($segment['to'])) ?></div>
             </li>
         <?php endforeach ?>
@@ -435,6 +437,8 @@ $renderTimeline = static function ($timeline, array $labels, $fallback) use ($h,
 };
 ?>
 <style>
+/* Retain monthly values for screen readers and XLSX. */
+.md .md-month-data{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .md .md-guide h3{margin:26px 0 10px;font-size:18px}
 .md .md-guide th,.md .md-guide td{white-space:normal;vertical-align:top;padding:10px;overflow-wrap:anywhere}
 .md .md-guide th:first-child{width:30%}
@@ -724,7 +728,7 @@ BX.ready(function () {
     $renderBars($chart, $available['history'] ? $monthSeries : array_slice($monthSeries, 0, 2, true), true);
     ?>
     <p class="muted">Создано и завершено за месяц по дате создания и последнего закрытия. Ожидание — статус «Ждёт выполнения» на конец месяца. Для неполных месяцев учитываются только даты выбранного периода по момент обновления. Статусы и стадии проверяются на конец отображаемой части месяца.</p>
-    <div class="scroll"><table>
+    <div class="md-month-data"><table>
         <thead><tr><th scope="col">Месяц</th><?php foreach ($monthSeries as $label): ?><th scope="col"><?= $h($label) ?></th><?php endforeach ?></tr></thead>
         <tbody>
         <?php foreach ($months as $month => $values): ?>
@@ -797,7 +801,7 @@ $departments = $userDepartments[$creator] ?? [];
 <?php elseif (in_array($tab, ['stale', 'returns', 'deadlines', 'hours'], true)): ?>
     <?php
     $detailLabels = [
-        'stale'=>'Дней без движения',
+        'stale'=>'Без движения, р.д.',
         'returns'=>'Возвраты за период',
         'deadlines'=>'Результат',
         'hours'=>'Записано часов',
@@ -840,7 +844,7 @@ $departments = $userDepartments[$creator] ?? [];
     <div class="scroll"><table>
         <thead><tr>
             <th scope="col">Задача</th><th scope="col">Теги</th><th scope="col">Ответственный</th><th>Статус</th>
-            <?php if ($tab === 'deadlines'): ?><th scope="col">Срок</th><th scope="col">Завершена</th><?php endif ?>
+            <?php if ($tab === 'deadlines'): ?><th scope="col">Срок</th><th scope="col">Завершена</th><th scope="col">Просрочено, р.д.</th><?php endif ?>
             <th scope="col"><?= $h($detailLabels[$tab]) ?></th>
         </tr></thead>
         <tbody>
@@ -853,14 +857,15 @@ $departments = $userDepartments[$creator] ?? [];
                 <?php if ($tab === 'deadlines'): ?>
                     <td><?= $h($displayDate($tasks[$id]['deadline'])) ?></td>
                     <td><?= $h($displayDate($tasks[$id]['closed'])) ?></td>
-                    <td><?= $value ? 'В срок' : 'С опозданием' ?></td>
+                    <td><?= $fmt($value) ?></td>
+                    <td><?= $value === 0 ? 'В срок' : 'С опозданием' ?></td>
                 <?php else: ?>
                     <td><?= $fmt($value) ?></td>
                 <?php endif ?>
             </tr>
         <?php endforeach ?>
         <?php if (!$detailRows): ?>
-            <tr><td colspan="<?= $tab === 'deadlines' ? 7 : 5 ?>"><?= $detailAvailable ? 'Нет задач по выбранным условиям' : 'Данные недоступны' ?></td></tr>
+            <tr><td colspan="<?= $tab === 'deadlines' ? 8 : 5 ?>"><?= $detailAvailable ? 'Нет задач по выбранным условиям' : 'Данные недоступны' ?></td></tr>
         <?php endif ?>
         </tbody>
     </table></div>
@@ -937,7 +942,7 @@ foreach ($allRows as $id=>$unused) {
 <?php if (!$allRows): ?><tr><td colspan="4">Нет данных за оба периода</td></tr><?php endif ?>
 </tbody></table></div></details>
 <?php endforeach ?>
-<?php foreach (['stale'=>'Дней без движения', 'returns'=>'Число возвратов'] as $dimension=>$metric): ?>
+<?php foreach (['stale'=>'Без движения, р.д.', 'returns'=>'Число возвратов'] as $dimension=>$metric): ?>
 <details class="panel"><summary><?= $h($tabs[$dimension]) ?></summary>
 <?php
 $compareHead($tabs[$dimension], 'Задача · '.$metric);
@@ -1085,7 +1090,7 @@ foreach ($a + $b as $id=>$unused) {
                             const lines = Array.from(timeline.querySelectorAll('li'), function (part) {
                                 return part.textContent.trim().replace(/\s+/g, ' ');
                             });
-                            return cell(timeline.dataset.total) + '<c s="1" t="inlineStr"><is><t>' + xmlEscape(lines.join('\n')) + '</t></is></c>';
+                            return cell(timeline.querySelector('summary').textContent) + '<c s="1" t="inlineStr"><is><t>' + xmlEscape(lines.join('\n')) + '</t></is></c>';
                         }
                         return cell(td.innerText || td.textContent, i > 0 && td.tagName === 'TD' && !td.classList.contains('wrap'));
                     })));
@@ -1174,9 +1179,9 @@ foreach ($a + $b as $id=>$unused) {
     <h3>Чем отличаются отчёты за период</h3>
     <p>В отчёт попадают задачи, созданные до конца периода, кроме завершённых до его начала. Статус и стадию определяем на конец периода или на момент обновления, если период ещё идёт. У каждой задачи и подзадачи свои группа, теги и инициатор. Все заполненные фильтры применяются одновременно.</p>
     <ul>
-        <li><b>Без движения.</b> В отчёте за период порог — больше <?= $staleDays ?> календарных дней, на вкладке «Мониторинг текущих задач» — больше <?= $limits['idle'] ?> рабочих дней. Поэтому значения могут отличаться.</li>
+        <li><b>Без движения.</b> Больше <?= $staleDays ?> рабочих дней со дня последней активности. День активности не учитываем. В отчёте считаем на конец периода, в мониторинге — на сегодня.</li>
         <li><b>Возвраты.</b> Карточка за период считает события в выбранном диапазоне. «Мониторинг текущих задач» считает открытые задачи с повторными возвратами.</li>
-        <li><b>В работе, р.д.</b> Рабочие дни от начала задачи или её создания до завершения либо конца диапазона включительно. Воронка показывает календарную длительность статусов, включая интервалы после повторного открытия.</li>
+        <li><b>В работе, р.д.</b> Рабочие дни от начала задачи или её создания до завершения либо конца диапазона включительно. Воронка суммирует время в статусах с момента создания, пропуская нерабочие даты. Итог и интервалы округляем отдельно до целых рабочих дней, поэтому сумма округлённых интервалов может отличаться от итога.</li>
         <li><b>Трудозатраты.</b> Часы, записанные за период. У исполнителей они относятся к сотруднику, который записал время. У инициаторов, подразделений и тегов — к задаче. Задача может учитываться у нескольких тегов или подразделений.</li>
     </ul>
     <p class="muted">В фильтре инициаторов учитываются выбранные сотрудники и сотрудники выбранных подразделений, включая вложенные. Достаточно совпадения с любым выбранным тегом. Пресет «В работе» объединяет статусы из списка задач Битрикса.</p>

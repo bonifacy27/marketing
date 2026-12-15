@@ -90,4 +90,24 @@ checkDashboard(count($watch['sides']['worker'][10]) === 1 && count($watch['sides
 $review['logs'] = [];
 $watch = marketingControl([$review],$end,$config,[],false,[],[],null,null);
 checkDashboard($watch['unknown'] === 1 && !isset($watch['counts']['review']) && $watch['issues'][0]['returns'] === null, 'Missing history');
+
+$friday = strtotime('2025-02-07 12:00 Europe/Moscow');
+$monday = strtotime('2025-02-10 12:00 Europe/Moscow');
+$segments = [['from'=>$friday,'to'=>$monday]];
+checkDashboard(marketingTimelineDays($segments,$config)['total'] === 1, 'Weekend in status');
+checkDashboard(marketingTimelineDays($segments,$calendar)['total'] === 2, 'Working Saturday and holiday rounding');
+$sample = $tasks[261209];
+$sample['logs'] = [];
+$sample['changed'] = $friday;
+$sample['status'] = 3;
+$finished = $sample;
+$finished['status'] = 5;
+$finished['deadline'] = $friday;
+$finished['closed'] = $monday;
+foreach (['2025-02-16'=>5, '2025-02-17'=>6] as $date=>$expected) {
+    $at = strtotime($date.' 19:00 Europe/Moscow');
+    $snapshot = marketingReport([1=>$sample,2=>$finished],$mid,$end,$at,5,$config,[],['history'=>true]);
+    checkDashboard(($snapshot['stale'][1]['days'] ?? null) === ($expected > 5 ? $expected : null), 'Five working day boundary');
+    checkDashboard($snapshot['deadlineTasks'][2] === 1 && !$snapshot['onTime'], 'One working day overdue');
+}
 echo "OK\n";
