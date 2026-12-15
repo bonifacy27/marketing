@@ -90,4 +90,43 @@ checkDashboard(count($watch['sides']['worker'][10]) === 1 && count($watch['sides
 $review['logs'] = [];
 $watch = marketingControl([$review],$end,$config,[],false,[],[],null,null);
 checkDashboard($watch['unknown'] === 1 && !isset($watch['counts']['review']) && $watch['issues'][0]['returns'] === null, 'Missing history');
+
+$friday = strtotime('2025-02-07 12:00 Europe/Moscow');
+$monday = strtotime('2025-02-10 12:00 Europe/Moscow');
+$segments = [['from'=>$friday,'to'=>$monday]];
+checkDashboard(marketingTimelineDays($segments,$config)['total'] === 1, 'Weekend in status');
+checkDashboard(marketingTimelineDays($segments,$calendar)['total'] === 2, 'Working Saturday and holiday rounding');
+$sample = $tasks[261209];
+$sample['logs'] = [];
+$sample['changed'] = $friday;
+$sample['status'] = 3;
+$finished = $sample;
+$finished['status'] = 5;
+$finished['deadline'] = $friday;
+$finished['closed'] = $monday;
+foreach (['2025-02-16'=>5, '2025-02-17'=>6] as $date=>$expected) {
+    $at = strtotime($date.' 19:00 Europe/Moscow');
+    $snapshot = marketingReport([1=>$sample,2=>$finished],$mid,$end,$at,5,$config,[],['history'=>true]);
+    checkDashboard(($snapshot['stale'][1]['days'] ?? null) === ($expected > 5 ? $expected : null), 'Five working day boundary');
+    checkDashboard($snapshot['deadlineTasks'][2] === 1 && !$snapshot['onTime'], 'One working day overdue');
+}
+
+$changes = [
+    ['field'=>'DEADLINE','at'=>1,'from'=>null,'to'=>'07.02.2025 12:00'],
+    ['field'=>'DEADLINE','at'=>2,'from'=>'07.02.2025 12:00','to'=>'2025-02-11 12:00:00'],
+    ['field'=>'DEADLINE','at'=>3,'from'=>'2025-02-11 12:00:00','to'=>(string)$monday],
+    ['field'=>'DEADLINE','at'=>4,'from'=>$monday,'to'=>'10.02.2025 15:00'],
+    ['field'=>'DEADLINE','at'=>5,'from'=>'10.02.2025 15:00','to'=>''],
+    ['field'=>'DEADLINE','at'=>6,'from'=>'not a date','to'=>$monday],
+];
+$history = marketingDeadlineHistory($changes,6,$config);
+checkDashboard($history['complete'] && $history['count'] === 3 && $history['net'] === 1, 'Deadline shift totals');
+checkDashboard(array_column($history['changes'],'days') === [null,2,-1,0,null], 'Signed working days and deadline setup');
+checkDashboard(!marketingDeadlineHistory($changes,7,$config)['complete'], 'Unrecognised log date');
+
+foreach (['2024-03-31'=>'2024-02-29','2025-03-31'=>'2025-02-28','2025-01-15'=>'2024-12-15'] as $date=>$expected) {
+    $instant = new DateTimeImmutable($date.' 15:23:42', new DateTimeZone('Europe/Moscow'));
+    checkDashboard(marketingControlBaseline($instant,'month')->format('Y-m-d H:i:s') === $expected.' 15:23:42', 'Previous calendar month');
+}
+checkDashboard(marketingControlBaseline($instant,'week')->format('Y-m-d H:i:s') === '2025-01-08 15:23:42', 'Seven calendar days');
 echo "OK\n";
