@@ -190,18 +190,22 @@ function marketingReport(array $tasks, $from, $to, $now, $staleDays, array $cale
     $cutoff = min($to, $now + 1);
     $returnTimes = [];
     $report = [
-        'tasks'=>0, 'statuses'=>array_fill(0, 8, 0), 'rows'=>[], 'taskReturns'=>[], 'deadlineTasks'=>[], 'taskHours'=>[],
+        'tasks'=>0, 'statuses'=>array_fill(0, 8, 0), 'statusOptions'=>array_fill(0, 8, 0), 'rows'=>[], 'taskReturns'=>[], 'deadlineTasks'=>[], 'taskHours'=>[],
         'employees'=>[], 'initiators'=>[], 'departments'=>[], 'tags'=>[], 'closed'=>0, 'withDeadline'=>0,
         'onTime'=>0, 'returns'=>0, 'stale'=>[], 'hours'=>0,
     ];
     foreach ($tasks as $id => $task) {
-        if (!marketingTaskInScope($task, $cutoff, $statuses, $stages, $defaultStage, $creatorIds)) { continue; }
+        if (!marketingTaskInScope($task, $cutoff, [], $stages, $defaultStage, $creatorIds)) { continue; }
         $status = marketingStatusAt($task, $cutoff);
         $completed = $status === 5;
         if ($completed && $task['closed'] && $task['closed'] < $from) { continue; }
+        $matchesStatus = !$statuses || in_array($status, $statuses, true);
         if (!isset($report['statuses'][$status]) || (!$availability['history'] && $cutoff <= $now)) {
             $status = 0;
         }
+        // Keep counts for the other choices when a status filter is active.
+        ++$report['statusOptions'][$status];
+        if (!$matchesStatus) { continue; }
         ++$report['tasks'];
         ++$report['statuses'][$status];
         $end = $task['closed'] && $task['closed'] < $cutoff ? $task['closed'] : $cutoff - 1;
