@@ -280,3 +280,42 @@ function marketingReport(array $tasks, $from, $to, $now, $staleDays, array $cale
     $report['percent'] = $report['withDeadline'] ? round(100 * $report['onTime'] / $report['withDeadline'],1) : null;
     return $report;
 }
+/** Bitrix log values may contain a formatted local date or a Unix timestamp. */
+function marketingLogDeadline($value, DateTimeZone $zone)
+{
+    $value = trim((string)$value);
+    if ($value === '' || $value === '0' || $value === '0000-00-00 00:00:00') { return null; }
+    if (preg_match('/^\d{9,10}$/D', $value)) { return (int)$value; }
+    $parts = date_parse($value);
+    if ($parts['error_count'] || $parts['warning_count'] || !$parts['year'] || !$parts['month'] || !$parts['day']) {
+        return false;
+    }
+    return (new DateTimeImmutable($value, $zone))->getTimestamp();
+}
+
+function marketingDeadlineHistory(array $logs, $cutoff, array $calendar)
+{
+    $zone = new DateTimeZone($calendar['timezone']);
+    $changes = [];
+    $count = 0;
+    $net = 0;
+    $complete = true;
+    foreach ($logs as $log) {
+        if ($log['field'] !== 'DEADLINE' || $log['at'] >= $cutoff) { continue; }
+        $from = marketingLogDeadline($log['from'], $zone);
+        $to = marketingLogDeadline($log['to'], $zone);
+        $days = null;
+        if ($from === false || $to === false) {
+            $complete = false;
+        } elseif ($from === $to) {
+            continue;
+        } elseif ($from !== null && $to !== null) {
+            ++$count;
+            $days = $to > $from ? marketingOverdueDays($from, $to, $calendar)
+                : -marketingOverdueDays($to, $from, $calendar);
+            $net += $days;
+        }
+        $changes[] = ['at'=>$log['at'], 'from'=>$from, 'to'=>$to, 'days'=>$days];
+    }
+    return compact('changes','count','net','complete');
+}

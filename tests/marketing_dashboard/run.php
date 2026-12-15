@@ -110,4 +110,17 @@ foreach (['2025-02-16'=>5, '2025-02-17'=>6] as $date=>$expected) {
     checkDashboard(($snapshot['stale'][1]['days'] ?? null) === ($expected > 5 ? $expected : null), 'Five working day boundary');
     checkDashboard($snapshot['deadlineTasks'][2] === 1 && !$snapshot['onTime'], 'One working day overdue');
 }
+
+$changes = [
+    ['field'=>'DEADLINE','at'=>1,'from'=>null,'to'=>'07.02.2025 12:00'],
+    ['field'=>'DEADLINE','at'=>2,'from'=>'07.02.2025 12:00','to'=>'2025-02-11 12:00:00'],
+    ['field'=>'DEADLINE','at'=>3,'from'=>'2025-02-11 12:00:00','to'=>(string)$monday],
+    ['field'=>'DEADLINE','at'=>4,'from'=>$monday,'to'=>'10.02.2025 15:00'],
+    ['field'=>'DEADLINE','at'=>5,'from'=>'10.02.2025 15:00','to'=>''],
+    ['field'=>'DEADLINE','at'=>6,'from'=>'not a date','to'=>$monday],
+];
+$history = marketingDeadlineHistory($changes,6,$config);
+checkDashboard($history['complete'] && $history['count'] === 3 && $history['net'] === 1, 'Deadline shift totals');
+checkDashboard(array_column($history['changes'],'days') === [null,2,-1,0,null], 'Signed working days and deadline setup');
+checkDashboard(!marketingDeadlineHistory($changes,7,$config)['complete'], 'Unrecognised log date');
 echo "OK\n";

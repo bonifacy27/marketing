@@ -347,6 +347,7 @@ $cards = $tab === 'control' ? [] : [
     ['Задачи', $current['tasks'], 'tasks'],
     ['Выполнено в срок', $current['percent'] === null ? null :
         $fmt($current['onTime']).' ('.str_replace('.', ',', (string)$current['percent']).'%)', 'deadlines'],
+    ['Статусы задач', $current['statuses'], 'tasks'],
     ['Возвраты', $available['history'] ? $current['returns'] : null, 'returns'],
     ['Без движения > ' . $staleDays . ' р.д.', count($current['stale']), 'stale'],
     ['Трудозатраты, ч', $available['elapsed'] ? $current['hours'] : null, 'hours'],
@@ -409,6 +410,36 @@ $statusChart = static function () use (&$current, $statusLabels, $renderBars) {
         $chart[] = ['label'=>$label, 'values'=>['count'=>$current['statuses'][$code]]];
     }
     $renderBars($chart, ['count'=>'Задачи']);
+};
+$renderShifts = static function (array $task) use ($available, $cutoff, $config, $displayDate, $h) {
+    if (!$available['history']) { echo 'Нет данных'; return; }
+    $history = marketingDeadlineHistory($task['logs'], $cutoff, $config);
+    if (!$history['changes']) { echo '0 переносов'; return; }
+    $signed = static function ($days) { return ($days > 0 ? '+' : '').$days.' р.д.'; };
+    $date = static function ($value) use ($displayDate) {
+        if ($value === false) { return 'Дата не распознана'; }
+        return $value === null ? 'Без срока' : $displayDate($value);
+    };
+    ?>
+    <details class="timeline shifts">
+        <summary>Переносов — <?= $history['count'] ?> · <?= $history['complete'] ? $signed($history['net']) : 'Неполные данные' ?></summary>
+        <ol>
+        <?php foreach ($history['changes'] as $change): ?>
+            <li>
+                <?= $h($displayDate($change['at'])) ?> ·
+                <?php if ($change['days'] !== null): ?>
+                    <?= $signed($change['days']) ?>
+                <?php elseif ($change['from'] === false || $change['to'] === false): ?>
+                    Сдвиг неизвестен
+                <?php else: ?>
+                    <?= $change['from'] === null ? 'Срок установлен' : 'Срок снят' ?>
+                <?php endif ?>
+                <div class="muted"><?= $h($date($change['from']).' → '.$date($change['to'])) ?></div>
+            </li>
+        <?php endforeach ?>
+        </ol>
+    </details>
+    <?php
 };
 $renderTimeline = static function ($timeline, array $labels, $fallback) use ($h, $zone, $config) {
     if ($timeline === null) {
@@ -476,6 +507,23 @@ $renderTimeline = static function ($timeline, array $labels, $fallback) use ($h,
 .md .applied-filters dd{margin:0;min-width:0}
 @media(max-width:620px){.md .choice-filters{grid-template-columns:1fr}}
 
+.md .cards{grid-template-columns:repeat(7,minmax(0,1fr));gap:10px}
+.md .cards .card{padding:14px}
+.md .status-card{grid-column:span 2}
+.md .status-badges{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;margin-top:8px;font-size:12px;line-height:1.25}
+.md .status-badges span{display:flex;align-items:center;justify-content:space-between;gap:4px;padding:5px 7px;border-radius:6px;color:#364862;background:#e4e9f1}
+.md .status-badges b{font-size:14px}
+.md .status-badges .status-2{background:#ffedc5;color:#794505}
+.md .status-badges .status-3{background:#dcecff;color:#10498c}
+.md .status-badges .status-4{background:#eee3ff;color:#583391}
+.md .status-badges .status-5{background:#d7f3e5;color:#125b42}
+.md .status-badges .status-7{background:#ffe0e4;color:#95233b}
+.md .shifts{white-space:normal;min-width:160px}
+.md .shifts[open]{min-width:240px}
+@media(max-width:1250px){.md .cards{grid-template-columns:repeat(3,minmax(0,1fr))}.md .status-card{grid-column:span 1}}
+@media(max-width:1040px){.md .status-badges{grid-template-columns:1fr}}
+@media(max-width:760px){.md .cards{grid-template-columns:repeat(2,minmax(0,1fr))}.md .status-card{grid-column:span 2}.md .status-badges{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:400px){.md .status-badges{grid-template-columns:1fr}}
 .md .card-link{display:block;color:inherit;text-decoration:none}
 .md .card-link:hover,.md .card-link:focus-visible{border-color:#1565cf;background:#edf5ff}
 .md .report-tabs{display:flex;flex-wrap:wrap;gap:8px;margin-top:22px;padding:12px;background:#e6eef9;border:1px solid #c2d3eb;border-radius:12px}
@@ -701,9 +749,17 @@ BX.ready(function () {
 <?php if (!$tasks): ?><div class="notice">В группе нет задач.</div><?php endif ?>
 <?php if ($cards): ?><div class="cards">
 <?php foreach ($cards as [$label, $value, $target]): ?>
-    <a class="card card-link" href="<?= $h($tabUrl($target)) ?>">
+    <a class="card card-link<?= is_array($value) ? ' status-card' : '' ?>" href="<?= $h($tabUrl($target)) ?>">
         <div class="muted"><?= $h($label) ?></div>
+        <?php if (is_array($value)): ?>
+        <div class="status-badges">
+            <?php foreach ($statusLabels as $code=>$statusLabel): ?>
+            <span class="status-<?= $code ?>"><?= $h($statusLabel) ?> <b><?= $fmt($value[$code]) ?></b></span>
+            <?php endforeach ?>
+        </div>
+        <?php else: ?>
         <div class="value"><?= is_string($value) ? $h($value) : $fmt($value) ?></div>
+        <?php endif ?>
     </a>
 <?php endforeach ?>
 </div><?php endif ?>
@@ -776,7 +832,7 @@ BX.ready(function () {
     </table></div>
 <?php elseif ($tab === 'tasks'): ?>
     <?php $statusChart(); ?>
-<div class="scroll"><table><thead><tr><th scope="col">Инициатор / подразделение</th><th>Задача</th><th scope="col">Теги</th><th>Ответственный / соисполнители</th><th>Статус</th><th>В работе, р.д.</th><th>Возвраты</th><th>Часы за период / сотрудники</th><th data-timeline>Воронка по статусам</th></tr></thead><tbody><?php foreach($current['rows'] as $item): ?>
+<div class="scroll"><table><thead><tr><th scope="col">Инициатор / подразделение</th><th>Задача</th><th scope="col">Теги</th><th>Ответственный / соисполнители</th><th>Статус</th><th>В работе, р.д.</th><th>Возвраты</th><th>Часы за период / сотрудники</th><th data-timeline="Статусы и периоды">Воронка по статусам</th><th data-timeline="История сдвигов">Сдвиг сроков</th></tr></thead><tbody><?php foreach($current['rows'] as $item): ?>
 <?php
 $taskRow = $tasks[$item['id']] ?? null;
 $creator = $taskRow['creator'] ?? 0;
@@ -795,8 +851,9 @@ $departments = $userDepartments[$creator] ?? [];
 <td><?= $fmt($item['days']) ?></td>
 <td><?= $fmt($available['history']?$item['returns']:null) ?></td><td><?= $fmt($available['elapsed']?$item['hours']:null) ?><?php if ($available['elapsed']): foreach ($item['employeeHours'] as $worker=>$hours): ?><div class="muted"><?= $h($name($worker)) ?>: <?= $fmt($hours) ?> ч</div><?php endforeach; endif ?></td>
 <td><?php $renderTimeline($available['history'] && $taskRow ? marketingTaskTimeline($taskRow, 'STATUS', $cutoff) : null, $statusNames, 'Статус'); ?></td>
+<td data-shifts><?php $renderShifts($taskRow); ?></td>
 </tr><?php endforeach ?>
-<?php if (!$current['rows']): ?><tr><td colspan="9">Нет задач по выбранным условиям</td></tr><?php endif ?>
+<?php if (!$current['rows']): ?><tr><td colspan="10">Нет задач по выбранным условиям</td></tr><?php endif ?>
 </tbody></table></div>
 <?php elseif (in_array($tab, ['stale', 'returns', 'deadlines', 'hours'], true)): ?>
     <?php
@@ -1073,7 +1130,7 @@ foreach ($a + $b as $id=>$unused) {
     button.addEventListener('click', function () {
         const tables = Array.from(panel.querySelectorAll('table'));
         const sheets = tables.map(function (table) {
-            const timelineHeader = table.querySelector('th[data-timeline]');
+            const timelines = Array.from(table.querySelectorAll('th[data-timeline]'));
             const rows = Array.from(table.rows).filter(function (tr) {
                 return !Array.from(tr.cells).some(function (td) { return td.colSpan > 1; });
             }).map(function (tr) {
@@ -1081,12 +1138,13 @@ foreach ($a + $b as $id=>$unused) {
                 return row([cell(tr.parentElement.tagName === 'THEAD' ? 'Проект' : panel.dataset.project)]
                     .concat(cells.map(function (td, i) {
                         if (td.dataset.exportValue) { return cell(td.dataset.exportValue); }
-                        if (td === timelineHeader) {
-                            return cell(td.textContent) + cell('Статусы и периоды');
+                        const header = timelines.find(th => th.cellIndex === i);
+                        if (td === header) {
+                            return cell(td.textContent) + cell(header.dataset.timeline);
                         }
-                        if (timelineHeader && i === timelineHeader.cellIndex) {
+                        if (header) {
                             const timeline = td.querySelector('details.timeline');
-                            if (!timeline) { return cell('—') + cell(td.textContent); }
+                            if (!timeline) { return td.hasAttribute('data-shifts') ? cell(td.textContent) + cell('—') : cell('—') + cell(td.textContent); }
                             const lines = Array.from(timeline.querySelectorAll('li'), function (part) {
                                 return part.textContent.trim().replace(/\s+/g, ' ');
                             });
@@ -1095,9 +1153,13 @@ foreach ($a + $b as $id=>$unused) {
                         return cell(td.innerText || td.textContent, i > 0 && td.tagName === 'TD' && !td.classList.contains('wrap'));
                     })));
             });
-            const column = timelineHeader ? timelineHeader.cellIndex + 2 : 0; // Excel includes the project column.
-            const columns = column ? '<cols><col min="' + column + '" max="' + column + '" width="28" customWidth="1"/>'
-                + '<col min="' + (column+1) + '" max="' + (column+1) + '" width="78" customWidth="1"/></cols>' : '';
+            const widths = timelines.map(function (header, index) {
+                // Add the project column and one detail column per preceding timeline.
+                const column = header.cellIndex + 2 + index;
+                return '<col min="' + column + '" max="' + column + '" width="32" customWidth="1"/>'
+                    + '<col min="' + (column+1) + '" max="' + (column+1) + '" width="85" customWidth="1"/>';
+            });
+            const columns = widths.length ? '<cols>' + widths.join('') + '</cols>' : '';
             return {title:table.dataset.sheet || 'Данные', rows, columns};
         });
         const filters = Array.from(document.querySelectorAll('.applied-filters dl > div'), function (filter) {
@@ -1181,6 +1243,8 @@ foreach ($a + $b as $id=>$unused) {
     <ul>
         <li><b>Без движения.</b> Больше <?= $staleDays ?> рабочих дней со дня последней активности. День активности не учитываем. В отчёте считаем на конец периода, в мониторинге — на сегодня.</li>
         <li><b>Возвраты.</b> Карточка за период считает события в выбранном диапазоне. «Мониторинг текущих задач» считает открытые задачи с повторными возвратами.</li>
+        <li><b>Статусы задач.</b> Плашки показывают число задач в каждом статусе на конец периода по выбранным фильтрам.</li>
+        <li><b>Сдвиг сроков.</b> Считаем переносы с одной даты на другую за всю историю до конца периода. Плюс означает перенос на более позднюю дату, минус — на более раннюю. В итоге складываем сдвиги со знаками. Изменение времени в тот же день даёт 0 р.д. Установку и снятие срока показываем отдельно и не считаем переносами.</li>
         <li><b>В работе, р.д.</b> Рабочие дни от начала задачи или её создания до завершения либо конца диапазона включительно. Воронка суммирует время в статусах с момента создания, пропуская нерабочие даты. Итог и интервалы округляем отдельно до целых рабочих дней, поэтому сумма округлённых интервалов может отличаться от итога.</li>
         <li><b>Трудозатраты.</b> Часы, записанные за период. У исполнителей они относятся к сотруднику, который записал время. У инициаторов, подразделений и тегов — к задаче. Задача может учитываться у нескольких тегов или подразделений.</li>
     </ul>
