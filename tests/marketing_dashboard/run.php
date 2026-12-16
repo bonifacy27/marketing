@@ -50,6 +50,7 @@ $tasks[300000]['status'] = 1;
 $tasks[261209]['logs'][] = ['field'=>'STATUS', 'at'=>$mid, 'from'=>1, 'to'=>2];
 $waiting = marketingReport($tasks, $mid, $end, $end, 7, $config, [], ['history'=>true], [2]);
 checkDashboard($waiting['tasks'] === 2 && $waiting['statuses'][2] === 2, 'Merged waiting filter');
+checkDashboard($waiting["statusOptions"][3] === 1 && $waiting["statuses"][3] === 0, "Other status choices remain available");
 checkDashboard(marketingStatusAt($tasks[261209], $mid) === 2, 'Historical waiting status');
 $timeline = marketingTaskTimeline($tasks[261209], 'STATUS', $end);
 checkDashboard($timeline['segments'] === [['state'=>2,'from'=>$start,'to'=>$end]], 'Merged waiting interval');

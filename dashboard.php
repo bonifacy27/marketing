@@ -346,11 +346,17 @@ $groups = [
     'tags' => ['Тег', 'Задачи с тегом', 'strval'],
 ];
 $comparisonFilters['tab'] = 'comparison';
+$statusUrl = static function (array $codes) use ($navigationFilters, $tab) {
+    $params = $navigationFilters;
+    $params['tab'] = $tab;
+    $params['statuses'] = array_values($codes);
+    return '?' . http_build_query($params, '', '&') . '#md-cards';
+};
 $cards = $tab === 'control' ? [] : [
     ['Задачи', $current['tasks'], 'tasks'],
     ['Выполнено в срок', $current['percent'] === null ? null :
         $fmt($current['onTime']).' ('.str_replace('.', ',', (string)$current['percent']).'%)', 'deadlines'],
-    ['Статусы задач', $current['statuses'], 'tasks'],
+    ['Статусы задач', $current['statusOptions'], null],
     ['Возвраты', $available['history'] ? $current['returns'] : null, 'returns'],
     ['Без движения > ' . $staleDays . ' р.д.', count($current['stale']), 'stale'],
     ['Трудозатраты, ч', $available['elapsed'] ? $current['hours'] : null, 'hours'],
@@ -517,8 +523,14 @@ $renderTimeline = static function ($timeline, array $labels, $fallback) use ($h,
 .md .cards .card{padding:14px}
 .md .status-card{grid-column:span 2}
 .md .status-badges{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;margin-top:8px;font-size:12px;line-height:1.25}
-.md .status-badges span{display:flex;align-items:center;justify-content:space-between;gap:4px;padding:5px 7px;border-radius:6px;color:#364862;background:#e4e9f1}
+.md .status-heading{display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap}
+.md .status-heading a{font-size:12px}
+.md .status-badges a{text-decoration:none;overflow-wrap:anywhere}
+.md .status-badges a:hover,.md .status-badges a:focus-visible{outline:2px solid #124fa3;outline-offset:1px}
+.md .status-badges a[aria-current]{box-shadow:inset 0 0 0 2px currentColor;font-weight:bold}
+.md .status-badges>a,.md .status-badges>span{display:flex;align-items:center;justify-content:space-between;gap:4px;padding:5px 7px;border-radius:6px;color:#364862;background:#e4e9f1}
 .md .status-badges b{font-size:14px}
+.md .status-badges>a{color:#364862}
 .md .status-badges .status-2{background:#ffedc5;color:#794505}
 .md .status-badges .status-3{background:#dcecff;color:#10498c}
 .md .status-badges .status-4{background:#eee3ff;color:#583391}
@@ -754,20 +766,38 @@ BX.ready(function () {
 <?php if (!$available['history']): ?><div class="notice">История изменений недоступна: возвраты и исторические статусы не рассчитываются достоверно. Сравнение числа задач и часов доступно; исторические воронки и состояние задач недоступны.</div><?php endif ?>
 <?php if (!$available['elapsed']): ?><div class="notice">Учёт времени недоступен. Трудозатраты не заменяются длительностью задачи.</div><?php endif ?>
 <?php if (!$tasks): ?><div class="notice">В группе нет задач.</div><?php endif ?>
-<?php if ($cards): ?><div class="cards">
+<?php if ($cards): ?><div class="cards" id="md-cards">
 <?php foreach ($cards as [$label, $value, $target]): ?>
-    <a class="card card-link<?= is_array($value) ? ' status-card' : '' ?>" href="<?= $h($tabUrl($target)) ?>">
-        <div class="muted"><?= $h($label) ?></div>
-        <?php if (is_array($value)): ?>
-        <div class="status-badges">
-            <?php foreach ($statusLabels as $code=>$statusLabel): ?>
-            <span class="status-<?= $code ?>"><?= $h($statusLabel) ?> <b><?= $fmt($value[$code]) ?></b></span>
-            <?php endforeach ?>
+    <?php if (is_array($value)): ?>
+    <div class="card status-card">
+        <div class="status-heading">
+            <span class="muted"><?= $h($label) ?></span>
+            <?php if ($selectedStatuses): ?>
+                <a href="<?= $h($statusUrl([])) ?>">Сбросить</a>
+            <?php else: ?>
+                <span class="muted">Все</span>
+            <?php endif ?>
         </div>
-        <?php else: ?>
+        <div class="status-badges">
+            <?php foreach ($statusNames as $code=>$statusLabel):
+                $active = in_array($code, $selectedStatuses, true);
+                $next = $active ? array_diff($selectedStatuses, [$code]) : array_merge($selectedStatuses, [$code]);
+            ?>
+            <a class="status-<?= $code ?>" href="<?= $h($statusUrl($next)) ?>"
+               aria-label="<?= $h(($active ? 'Снять выбор' : 'Выбрать').' · '.$statusLabel.' · '.$fmt($value[$code])) ?>"
+               <?= $active ? 'aria-current="true"' : '' ?>>
+                <span><?= $active ? '✓ ' : '' ?><?= $h($statusLabel) ?></span><b><?= $fmt($value[$code]) ?></b>
+            </a>
+            <?php endforeach ?>
+            <?php if ($value[0]): ?><span>Статус неизвестен <b><?= $fmt($value[0]) ?></b></span><?php endif ?>
+        </div>
+    </div>
+    <?php else: ?>
+    <a class="card card-link" href="<?= $h($tabUrl($target)) ?>">
+        <div class="muted"><?= $h($label) ?></div>
         <div class="value"><?= is_string($value) ? $h($value) : $fmt($value) ?></div>
-        <?php endif ?>
     </a>
+    <?php endif ?>
 <?php endforeach ?>
 </div><?php endif ?>
 <nav class="report-tabs" aria-label="Разделы отчёта">
@@ -867,7 +897,6 @@ $departments = $userDepartments[$creator] ?? [];
     $detailLabels = [
         'stale'=>'Без движения, р.д.',
         'returns'=>'Возвраты за период',
-        'deadlines'=>'Результат',
         'hours'=>'Записано часов',
     ];
     $detailAvailable = ($tab !== 'returns' || $available['history']) && ($tab !== 'hours' || $available['elapsed']);
@@ -908,8 +937,9 @@ $departments = $userDepartments[$creator] ?? [];
     <div class="scroll"><table>
         <thead><tr>
             <th scope="col">Задача</th><th scope="col">Теги</th><th scope="col">Ответственный</th><th>Статус</th>
-            <?php if ($tab === 'deadlines'): ?><th scope="col">Срок</th><th scope="col">Завершена</th><th scope="col">Просрочено, р.д.</th><?php endif ?>
+            <?php if ($tab === 'deadlines'): ?><th scope="col">Срок</th><th scope="col">Завершена</th><th scope="col">Просрочено, р.д.</th><?php else: ?>
             <th scope="col"><?= $h($detailLabels[$tab]) ?></th>
+            <?php endif ?>
         </tr></thead>
         <tbody>
         <?php foreach ($detailRows as $id => $value): ?>
@@ -921,15 +951,12 @@ $departments = $userDepartments[$creator] ?? [];
                 <?php if ($tab === 'deadlines'): ?>
                     <td><?= $h($displayDate($tasks[$id]['deadline'])) ?></td>
                     <td><?= $h($displayDate($tasks[$id]['closed'])) ?></td>
-                    <td><?= $fmt($value) ?></td>
-                    <td><?= $value === 0 ? 'В срок' : 'С опозданием' ?></td>
-                <?php else: ?>
-                    <td><?= $fmt($value) ?></td>
                 <?php endif ?>
+                <td><?= $fmt($value) ?></td>
             </tr>
         <?php endforeach ?>
         <?php if (!$detailRows): ?>
-            <tr><td colspan="<?= $tab === 'deadlines' ? 8 : 5 ?>"><?= $detailAvailable ? 'Нет задач по выбранным условиям' : 'Данные недоступны' ?></td></tr>
+            <tr><td colspan="<?= $tab === 'deadlines' ? 7 : 5 ?>"><?= $detailAvailable ? 'Нет задач по выбранным условиям' : 'Данные недоступны' ?></td></tr>
         <?php endif ?>
         </tbody>
     </table></div>
@@ -1250,7 +1277,7 @@ foreach ($a + $b as $id=>$unused) {
     <ul>
         <li><b>Без движения.</b> Больше <?= $staleDays ?> рабочих дней со дня последней активности. День активности не учитываем. В отчёте считаем на конец периода, в мониторинге — на сегодня.</li>
         <li><b>Возвраты.</b> Карточка за период считает события в выбранном диапазоне. «Мониторинг текущих задач» считает открытые задачи с повторными возвратами.</li>
-        <li><b>Статусы задач.</b> Плашки показывают число задач в каждом статусе на конец периода по выбранным фильтрам.</li>
+        <li><b>Статусы задач.</b> Нажмите на плашку, чтобы выбрать статус, и ещё раз, чтобы снять отметку. Можно выбрать несколько статусов. Без отметок видны все задачи. Числа на плашках учитывают все фильтры, кроме самого фильтра статусов.</li>
         <li><b>Сдвиг сроков.</b> Считаем переносы с одной даты на другую за всю историю до конца периода. Плюс означает перенос на более позднюю дату, минус — на более раннюю. В итоге складываем сдвиги со знаками. Изменение времени в тот же день даёт 0 р.д. Установку и снятие срока показываем отдельно и не считаем переносами.</li>
         <li><b>В работе, р.д.</b> Рабочие дни от начала задачи или её создания до завершения либо конца диапазона включительно. Воронка суммирует время в статусах с момента создания, пропуская нерабочие даты. Итог и интервалы округляем отдельно до целых рабочих дней, поэтому сумма округлённых интервалов может отличаться от итога.</li>
         <li><b>Трудозатраты.</b> Часы, записанные за период. У исполнителей они относятся к сотруднику, который записал время. У инициаторов, подразделений и тегов — к задаче. Задача может учитываться у нескольких тегов или подразделений.</li>
